@@ -1,0 +1,14 @@
+# Binario pesado de Tailwind standalone (40 MB)
+vendor/tailwindcss.exe
+
+# Audio personal del usuario (evitar subir archivos con copyright al repo)
+assets/sfx.mp3
+
+# Capturas temporales y archivos del SO / build futuro
+shot*.png
+node_modules/
+dist/
+.env
+.env.local
+.DS_Store
+Thumbs.db
