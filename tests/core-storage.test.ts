@@ -1,0 +1,278 @@
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  AssembleDriftError,
+  DuplicateCardError,
+  createDeck,
+  deleteCard,
+  deleteDeck,
+  executeAssembleDeck,
+  getAppState,
+  getDb,
+  getDeckPhysicalStatus,
+  getDeckValidity,
+  importBackupZip,
+  migrateFromV1LocalStorage,
+  prepareBackupZip,
+  previewAssembleDeck,
+  resetDbConnectionForTests,
+  saveCustomAudioAsset,
+  searchCardsFuzzy,
+  setDeckEnforceLimits,
+  setDeckSlot,
+  upsertCard,
+} from '../src/core/db';
+import { BINDER_LOCATION } from '../src/core/types';
+import { createStoreZip, readStoreZip } from '../src/core/zip';
+
+async function clearDatabase(): Promise<void> {
+  await resetDbConnectionForTests();
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase('duel-vault-db');
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => resolve();
+  });
+}
+
+describe('core-storage invariants', () => {
+  beforeEach(async () => {
+    await clearDatabase();
+  });
+
+  afterEach(async () => {
+    await resetDbConnectionForTests();
+  });
+
+  it('rejects empty normalized names and detects bilingual alias duplicates', async () => {
+    await expect(upsertCard({ name: '   ' })).rejects.toThrow();
+    await expect(upsertCard({ name: '---!!!' })).rejects.toThrow();
+
+    const ash = await upsertCard({
+      name: 'Ash Blossom & Joyous Spring',
+      aliases: ['Flor de Ceniza & Primavera Feliz'],
+      addPhysicalCopies: 2,
+    });
+
+    await expect(
+      upsertCard({ name: 'flor de ceniza y primavera feliz' }),
+    ).resolves.toBeTruthy();
+
+    await expect(
+      upsertCard({ name: 'Flor de Ceniza & Primavera Feliz' }),
+    ).rejects.toBeInstanceOf(DuplicateCardError);
+
+    const hits = await searchCardsFuzzy('flor de ceniza');
+    expect(hits[0]?.id).toBe(ash.id);
+    expect(hits[0]?.matchedText).toBe('Flor de Ceniza & Primavera Feliz');
+  });
+
+  it('enforces unique case-insensitive deck names', async () => {
+    await createDeck('Fire Kings');
+    await expect(createDeck('  fire kings  ')).rejects.toThrow(/Ya existe/);
+  });
+
+  it('enforces hard limits (Extra<=15, Side<=15, cross-zone<=3) while keeping Main 40-60 as soft validity', async () => {
+    const deck = await createDeck('Main Test', { enforceLimits: true });
+    const staple = await upsertCard({ name: 'Infinite Impermanence' });
+
+    await setDeckSlot(deck.id, staple.id, 'MAIN', 2);
+    await setDeckSlot(deck.id, staple.id, 'SIDE', 1);
+
+    // 2 Main + 2 Side = 4 > 3 should hard-fail
+    await expect(setDeckSlot(deck.id, staple.id, 'SIDE', 2)).rejects.toThrow(/excede el máximo/);
+
+    // Main < 40 is allowed as a write, reported via soft validity
+    const validity = await getDeckValidity(deck.id);
+    expect(validity.valid).toBe(false);
+    expect(validity.mainCount).toBe(2);
+    expect(validity.sideCount).toBe(1);
+    expect(validity.violations.some((v) => v.includes('Main Deck incompleto'))).toBe(true);
+
+    // Extra > 15 hard-fails when enforceLimits=true
+    for (let i = 1; i <= 15; i++) {
+      const ex = await upsertCard({ name: `Extra Monster ${i}`, defaultZone: 'EXTRA' });
+      await setDeckSlot(deck.id, ex.id, 'EXTRA', 1);
+    }
+    const extra16 = await upsertCard({ name: 'Extra Monster 16', defaultZone: 'EXTRA' });
+    await expect(setDeckSlot(deck.id, extra16.id, 'EXTRA', 1)).rejects.toThrow(/Extra Deck no puede exceder 15/);
+  });
+
+  it('allows enabling enforceLimits on an invalid casual deck without deleting cards and allows reducing violations', async () => {
+    const deck = await createDeck('Casual Deck', { enforceLimits: false });
+    const card = await upsertCard({ name: 'Blue-Eyes White Dragon' });
+    await setDeckSlot(deck.id, card.id, 'MAIN', 5);
+
+    const report = await setDeckEnforceLimits(deck.id, true);
+    expect(report.valid).toBe(false);
+    expect(report.violations.some((v) => v.includes('5/3 copias'))).toBe(true);
+
+    // Increasing violation fails, reducing succeeds
+    await expect(setDeckSlot(deck.id, card.id, 'MAIN', 6)).rejects.toThrow(/excede el máximo/);
+    await setDeckSlot(deck.id, card.id, 'MAIN', 3);
+    const updated = await getDeckValidity(deck.id);
+    expect(updated.violations.some((v) => v.includes('copias'))).toBe(false);
+  });
+
+  it('releases surplus physical copies back to binder on slot decrease and deck delete, and cascades card delete', async () => {
+    const deckA = await createDeck('Fire Kings');
+    const deckB = await createDeck('Branded');
+    const ash = await upsertCard({
+      name: 'Ash Blossom',
+      addPhysicalCopies: 3,
+      copyLocationDeckId: deckA.id,
+    });
+
+    await setDeckSlot(deckA.id, ash.id, 'MAIN', 3);
+    // Reduce slot in deckA from 3 to 1 -> 2 copies automatically return to binder
+    await setDeckSlot(deckA.id, ash.id, 'MAIN', 1);
+
+    await setDeckSlot(deckB.id, ash.id, 'MAIN', 3);
+    const statusB = await getDeckPhysicalStatus(deckB.id);
+    const ashStatus = statusB.find((s) => s.cardId === ash.id);
+    expect(ashStatus?.inBinder).toBe(2);
+    expect(ashStatus?.elsewhere).toEqual([{ deckId: deckA.id, deckName: 'Fire Kings', count: 1 }]);
+    expect(ashStatus?.notOwned).toBe(0);
+
+    // Delete deckA -> its 1 copy returns to binder
+    await deleteDeck(deckA.id);
+    const db = await getDb();
+    const copies = await db.getAllFromIndex('physical_copies', 'by-card', ash.id);
+    expect(copies.every((c) => c.locationDeckId === BINDER_LOCATION)).toBe(true);
+
+    // Cascade delete card removes copies & slots
+    await deleteCard(ash.id);
+    expect((await db.getAll('physical_copies')).length).toBe(0);
+    expect((await db.getAll('deck_slots')).length).toBe(0);
+  });
+
+  it('computes assemble preview and aborts execution if inventory drifts mid-flight', async () => {
+    const deckA = await createDeck('Deck A');
+    const deckB = await createDeck('Deck B');
+    const veiler = await upsertCard({
+      name: 'Effect Veiler',
+      addPhysicalCopies: 2,
+      copyLocationDeckId: deckA.id,
+    });
+
+    await setDeckSlot(deckA.id, veiler.id, 'MAIN', 2);
+    await setDeckSlot(deckB.id, veiler.id, 'MAIN', 3);
+
+    const plan = await previewAssembleDeck(deckB.id);
+    expect(plan.moves).toEqual([
+      {
+        cardId: veiler.id,
+        cardName: 'Effect Veiler',
+        fromDeckId: deckA.id,
+        fromLabel: 'Deck A',
+        count: 2,
+      },
+    ]);
+    expect(plan.unfulfilled).toEqual([
+      { cardId: veiler.id, cardName: 'Effect Veiler', missingCount: 1 },
+    ]);
+
+    // Drift: add another copy before executing with stale fingerprint
+    await upsertCard({
+      id: veiler.id,
+      name: veiler.name,
+      addPhysicalCopies: 1,
+      copyLocationDeckId: BINDER_LOCATION,
+    });
+
+    await expect(executeAssembleDeck(deckB.id, plan.fingerprint)).rejects.toBeInstanceOf(
+      AssembleDriftError,
+    );
+
+    // Fresh preview & execute succeeds cleanly inside one IDB transaction
+    const freshPlan = await previewAssembleDeck(deckB.id);
+    await executeAssembleDeck(deckB.id, freshPlan.fingerprint);
+    const statusAfter = await getDeckPhysicalStatus(deckB.id);
+    expect(statusAfter[0]?.present).toBe(3);
+  });
+
+  it('validates custom audio size and <=10s duration', async () => {
+    const validMp3 = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' });
+    await expect(saveCustomAudioAsset(validMp3, 'hit.mp3', 1.8)).resolves.toMatchObject({
+      id: 'damage-sfx',
+      durationSec: 1.8,
+    });
+
+    await expect(saveCustomAudioAsset(validMp3, 'long.mp3', 10.5)).rejects.toThrow(/10 segundos/);
+    const big = new Blob([new Uint8Array(5 * 1024 * 1024 + 10)], { type: 'audio/mpeg' });
+    await expect(saveCustomAudioAsset(big, 'huge.mp3', 2)).rejects.toThrow(/5 MB/);
+  });
+
+  it('prepares ZIP backup, restores atomically, and rejects future versions or SVG MIME', async () => {
+    const jpegBlob = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+    const deck = await createDeck('Backup Deck');
+    const card = await upsertCard({
+      name: 'Mirror Force',
+      mediaBlob: jpegBlob,
+      addPhysicalCopies: 1,
+      copyLocationDeckId: deck.id,
+    });
+    await setDeckSlot(deck.id, card.id, 'MAIN', 1);
+
+    const prepared = await prepareBackupZip({ includeMedia: true });
+    expect(prepared.cardCount).toBe(1);
+    expect(prepared.deckCount).toBe(1);
+    expect(prepared.mediaCount).toBe(1);
+
+    // Wipe DB then restore from ZIP
+    await deleteCard(card.id);
+    await deleteDeck(deck.id);
+    const zipBytes = new Uint8Array(await prepared.blob.arrayBuffer());
+    const restoreRes = await importBackupZip(zipBytes);
+    expect(restoreRes.restoredCards).toBe(1);
+    expect(restoreRes.restoredDecks).toBe(1);
+
+    // Reject future backupVersion
+    const files = readStoreZip(zipBytes);
+    const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')));
+    manifest.backupVersion = 99;
+    files.set('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
+    const futureZip = createStoreZip(
+      Array.from(files.entries()).map(([name, data]) => ({ name, data })),
+    );
+    await expect(importBackupZip(futureZip)).rejects.toThrow(/más nueva/);
+
+    // Reject malicious image/svg+xml MIME
+    manifest.backupVersion = 1;
+    manifest.cardMediaMeta[0].mimeType = 'image/svg+xml';
+    files.set('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
+    const svgZip = createStoreZip(
+      Array.from(files.entries()).map(([name, data]) => ({ name, data })),
+    );
+    await expect(importBackupZip(svgZip)).rejects.toThrow(/MIME de imagen no permitido/);
+  });
+
+  it('migrates v1 localStorage duel-state idempotently without deleting original key', async () => {
+    const store = new Map<string, string>();
+    store.set('duel-state', JSON.stringify({ lp: [4200, 8000], colors: ['#ef4444', '#3b82f6'] }));
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      },
+    };
+
+    const first = await migrateFromV1LocalStorage();
+    expect(first.migrated).toBe(true);
+    const second = await migrateFromV1LocalStorage();
+    expect(second.migrated).toBe(false);
+
+    const session = await getAppState('duel_session');
+    expect(session?.value.players[0].lp).toBe(4200);
+    expect(session?.value.players[0].barColor).toBe('#ef4444');
+    expect(store.get('duel-state')).toBeTruthy();
+  });
+});
