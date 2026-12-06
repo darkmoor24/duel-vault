@@ -1,117 +1,21 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0b12">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon.svg">
-  <link rel="apple-touch-icon" href="icons/icon.svg">
-  <title>Duel LP</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="vendor/alpine.min.js"></script>
-  <script src="app.js"></script>
-</head>
-<body class="bg-zinc-950 text-zinc-100 antialiased select-none overflow-hidden">
-<main x-data="duel()" class="relative flex flex-col h-[100dvh] w-full max-w-md mx-auto border-x border-zinc-800/50 shadow-2xl">
-
-  <template x-for="i in [1, 0]" :key="i">
-    <section @click="openPanel(i)"
-             :class="[
-               i === 1 ? 'rotate-180 bg-zinc-900' : 'bg-zinc-950',
-               shaking === i ? 'animate-duel-shake' : ''
-             ]"
-             class="flex-1 relative overflow-hidden flex flex-col items-center justify-center gap-3 p-4 cursor-pointer">
-
-      <!-- Destello carmesí de impacto al recibir daño -->
-      <div x-show="flashing === i" x-cloak
-           class="absolute inset-0 bg-red-600/40 pointer-events-none animate-damage-flash z-10"></div>
-
-      <!-- Corte de energía / slash brillante estilo combate -->
-      <div x-show="slashing === i" x-cloak
-           class="absolute top-1/2 left-[-20%] w-[140%] h-1 bg-gradient-to-r from-transparent via-red-100 to-transparent shadow-[0_0_20px_#ff2222,0_0_8px_#ffffff] pointer-events-none animate-slash-cut z-20"></div>
-
-      <!-- Número flotante de impacto (-Daño o +Salud) -->
-      <div x-show="floating[i]" x-cloak
-           class="absolute top-[28%] font-black tracking-wider pointer-events-none z-30 text-3xl sm:text-4xl"
-           :class="floating[i]?.type === 'damage' ? 'text-red-500 animate-float-damage' : 'text-emerald-400 animate-float-heal'"
-           x-text="floating[i]?.text"></div>
-
-      <!-- Contador numérico de LP -->
-      <div class="font-black tabular-nums tracking-tight text-6xl sm:text-7xl lg:text-8xl transition-colors duration-300 relative z-10"
-           :class="shown[i] <= 2000 && shown[i] > 0 ? 'critical-lp' : (shown[i] === 0 ? 'text-zinc-600' : '')"
-           x-text="shown[i]"></div>
-
-      <!-- Barra de vida -->
-      <div class="w-3/4 max-w-xs h-3 rounded-full bg-zinc-700 overflow-hidden relative z-10">
-        <div class="h-full transition-all duration-500"
-             :style="`width:${Math.min(100, lp[i] / 80)}%; background:${colors[i]}`"></div>
-      </div>
-
-      <!-- Botón de selector de color -->
-      <button @click.stop="colorFor = i" aria-label="Color de barra"
-              class="w-9 h-9 rounded-full border-2 border-zinc-500 active:scale-90 transition relative z-10"
-              :style="`background:${colors[i]}`"></button>
-    </section>
-  </template>
-
-  <button @click="reset()" aria-label="Reiniciar"
-          class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full border border-zinc-600 bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center">
-    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-  </button>
-
-  <!-- Panel de monto -->
-  <div x-show="panel !== null" x-cloak @click.self="panel = null"
-       class="absolute inset-0 z-20 bg-black/70 flex items-center justify-center p-4">
-    <div :class="panel === 1 ? 'rotate-180' : ''"
-         class="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-2xl p-5 shadow-xl flex flex-col gap-4">
-      <div class="flex items-center justify-between text-xs text-zinc-400 font-semibold uppercase tracking-wider">
-        <span x-text="panel === 1 ? 'Jugador 2' : 'Jugador 1'"></span>
-        <button @click="panel = null" class="text-zinc-400 hover:text-zinc-200 underline">Cancelar</button>
-      </div>
-      <input x-ref="amt" x-model="amount" type="number" inputmode="numeric" min="0"
-             placeholder="0" @keydown.enter="apply(1)" @keydown.escape="panel = null"
-             class="w-full text-center text-4xl font-bold tabular-nums rounded-xl p-3 bg-zinc-950 border border-zinc-700 outline-none focus:border-zinc-400">
-      <div class="grid grid-cols-2 gap-3">
-        <button @click="apply(-1)" aria-label="Daño" title="Daño"
-                class="py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white active:scale-95 transition flex items-center justify-center">
-          <svg viewBox="0 0 24 24" class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
-        </button>
-        <button @click="apply(1)" aria-label="Salud" title="Salud"
-                class="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95 transition flex items-center justify-center">
-          <svg viewBox="0 0 24 24" class="w-9 h-9" fill="currentColor"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Selector de color -->
-  <div x-show="colorFor !== null" x-cloak @click.self="colorFor = null"
-       class="absolute inset-0 z-30 bg-black/70 flex items-center justify-center p-4">
-    <div :class="colorFor === 1 ? 'rotate-180' : ''"
-         class="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-2xl p-5 shadow-xl flex flex-col gap-4">
-      <div class="grid grid-cols-6 gap-3">
-        <template x-for="c in palette" :key="c">
-          <button @click="setColor(c)" :aria-label="c"
-                  class="aspect-square rounded-full border-2 active:scale-90 transition"
-                  :class="colors[colorFor] === c ? 'border-white' : 'border-transparent'"
-                  :style="`background:${c}`"></button>
-        </template>
-      </div>
-      <label class="flex items-center justify-between gap-3 text-sm text-zinc-300">
-        Rueda de color
-        <input type="color" :value="colors[colorFor]" @input="setColor($event.target.value, false)"
-               class="w-16 h-10 rounded-lg bg-transparent border border-zinc-600 cursor-pointer">
-      </label>
-      <button @click="colorFor = null" aria-label="Listo"
-              class="py-2 rounded-xl bg-zinc-700 hover:bg-zinc-600 flex items-center justify-center">
-        <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>
-      </button>
-    </div>
-  </div>
-</main>
-<script>
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-</script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#09090b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Duel Vault" />
+    <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png" />
+    <title>Duel Vault</title>
+  </head>
+  <body class="bg-zinc-950 text-zinc-100 antialiased select-none">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

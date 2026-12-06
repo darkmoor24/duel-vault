@@ -1,14 +1,23 @@
-# Binario pesado de Tailwind standalone (40 MB)
-vendor/tailwindcss.exe
-
-# Audio personal del usuario (evitar subir archivos con copyright al repo)
-assets/sfx.mp3
-
-# Capturas temporales y archivos del SO / build futuro
-shot*.png
+# Dependencies & build output
 node_modules/
 dist/
+*.tsbuildinfo
+
+# Generated self-hosted OCR assets (copied from node_modules on dev/build)
+public/ocr/
+
+# Legacy v1 binaries & personal audio (copyright protection)
+vendor/tailwindcss.exe
+assets/sfx.mp3
+
+# Private signing keys & secrets (NEVER commit)
+keys/
+*.private.json
+*.private.pem
 .env
 .env.local
+
+# OS & temp captures
+shot*.png
 .DS_Store
 Thumbs.db

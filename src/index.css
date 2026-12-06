@@ -2,8 +2,21 @@
 @tailwind components;
 @tailwind utilities;
 
-[x-cloak] { display: none !important; }
-html, body { height: 100%; margin: 0; overscroll-behavior: none; }
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
 
 @keyframes duel-shake {
   0% { transform: translate(0, 0); }
