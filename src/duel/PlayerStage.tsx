@@ -1,0 +1,317 @@
+import type React from 'react';
+import {
+  CounterCrystalIcon,
+  EditPencilIcon,
+  MinusIcon,
+  PlusIcon,
+} from '../shell/Icons';
+import type { DuelSessionState } from '../core/types';
+import {
+  CROSS_LAYOUTS,
+  SHARD_LAYOUTS,
+  type CombatVfxState,
+  type CounterSparkState,
+} from './duelUi';
+
+export interface PlayerStageProps {
+  idx: 0 | 1;
+  session: DuelSessionState;
+  lpValue: number;
+  isLandscapeLayout: boolean;
+  isShortViewport: boolean;
+  flipTopPlayer: boolean;
+  activeVfx: CombatVfxState | null | undefined;
+  spark: CounterSparkState | null | undefined;
+  shaking: boolean;
+  onOpenLp: () => void;
+  onOpenProfile: (e: React.MouseEvent) => void;
+  onOpenCounter: (e: React.MouseEvent) => void;
+  onAdjustCounter: (delta: number, e: React.MouseEvent) => void;
+}
+
+export function PlayerStage({
+  idx,
+  session,
+  lpValue,
+  isLandscapeLayout,
+  isShortViewport,
+  flipTopPlayer,
+  activeVfx,
+  spark,
+  shaking,
+  onOpenLp,
+  onOpenProfile,
+  onOpenCounter,
+  onAdjustCounter,
+}: PlayerStageProps) {
+  const player = session.players[idx];
+  const isActive = session.turn.activePlayer === idx;
+  const isCritical = lpValue <= 2000;
+  const lpPercent = Math.max(0, Math.min(100, (lpValue / 8000) * 100));
+  const rotated = !isLandscapeLayout && idx === 1 && flipTopPlayer;
+  const countVal = player.counter ?? 0;
+  const countLabel = player.counterLabel || 'Cont.';
+  const defaultName = idx === 0 ? 'Jugador 1' : 'Jugador 2';
+  const playerLabel = idx === 0 ? 'J1' : 'J2';
+  const damageSeverity = player.lp <= 2000 ? 3 : player.lp < 5000 ? 2 : player.lp < 8000 ? 1 : 0;
+
+  return (
+    <section
+      key={idx}
+      onClick={onOpenLp}
+      style={{ '--p-color': player.barColor } as React.CSSProperties}
+      className={`relative flex-1 min-h-0 min-w-0 cyber-panel flex flex-col justify-between p-3 sm:p-4 overflow-hidden cursor-pointer select-none transition-shadow duration-300 ${
+        isActive ? 'player-active-highlight' : 'opacity-90'
+      } ${shaking ? 'animate-arena-shake' : ''} ${rotated ? 'rotate-180' : ''}`}
+    >
+      {/* Active Turn Animated Player-Color Accent Rail + Corner Brackets */}
+      {isActive && (
+        <>
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-[3px] animate-edge-shimmer"
+            style={{
+              backgroundImage: `linear-gradient(90deg, transparent, ${player.barColor}, #fef08a, ${player.barColor}, transparent)`,
+            }}
+          />
+          <div
+            className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 rounded-tl animate-bracket-breath"
+            style={{ borderColor: player.barColor }}
+          />
+          <div
+            className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 rounded-tr animate-bracket-breath"
+            style={{ borderColor: player.barColor }}
+          />
+          <div
+            className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 rounded-bl animate-bracket-breath"
+            style={{ borderColor: player.barColor }}
+          />
+          <div
+            className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 rounded-br animate-bracket-breath"
+            style={{ borderColor: player.barColor }}
+          />
+        </>
+      )}
+
+      {/* Persistent Progressive Wall Cracks based on LP Loss */}
+      {damageSeverity > 0 && (
+        <svg
+          viewBox="0 0 200 120"
+          preserveAspectRatio="none"
+          className={`pointer-events-none absolute inset-0 w-full h-full ${
+            damageSeverity === 3 ? 'animate-fissure-critical' : ''
+          }`}
+          style={{
+            opacity: damageSeverity === 1 ? 0.25 : damageSeverity === 2 ? 0.5 : 0.72,
+          }}
+          aria-hidden="true"
+        >
+          <path
+            d="M12 18 L34 32 L26 48 L52 60"
+            fill="none"
+            stroke={damageSeverity === 3 ? '#fb7185' : '#94a3b8'}
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+          {damageSeverity >= 2 && (
+            <path
+              d="M178 14 L152 34 L164 49 L136 68 M34 32 L54 24"
+              fill="none"
+              stroke={damageSeverity === 3 ? '#f43f5e' : '#cbd5e1'}
+              strokeWidth="1.35"
+              strokeLinecap="round"
+            />
+          )}
+          {damageSeverity >= 3 && (
+            <path
+              d="M92 8 L104 34 L88 58 L112 82 L98 108 M152 34 L126 30"
+              fill="none"
+              stroke="#f43f5e"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          )}
+        </svg>
+      )}
+
+      {/* Transient Damage VFX: Crack Spread + Falling Wall Shards (NO rings) */}
+      {activeVfx?.type === 'damage' && (
+        <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          <div className="absolute inset-0 bg-gradient-to-b from-rose-600/35 via-rose-500/20 to-transparent animate-damage-flash" />
+          <svg viewBox="0 0 200 120" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
+            <path
+              d="M100 14 L86 38 L108 54 L90 78 L106 104"
+              fill="none"
+              stroke="#fda4af"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              className="animate-crack-spread"
+            />
+            <path
+              d="M86 38 L58 50 L44 68 M108 54 L142 62 L158 84"
+              fill="none"
+              stroke="#fb7185"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              className="animate-crack-spread"
+            />
+          </svg>
+          {SHARD_LAYOUTS.map((shard, sIdx) => (
+            <svg
+              key={sIdx}
+              viewBox="0 0 16 16"
+              style={
+                {
+                  top: shard.top,
+                  left: shard.left,
+                  width: shard.size,
+                  height: shard.size,
+                  animationDelay: shard.delay,
+                  '--shard-x': shard.x,
+                  '--shard-rot': shard.rot,
+                } as React.CSSProperties
+              }
+              className="absolute opacity-0 animate-shard-fall drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
+              aria-hidden="true"
+            >
+              <polygon points="2,1 14,4 11,14 3,11" fill="#e2e8f0" stroke="#475569" strokeWidth="1" />
+            </svg>
+          ))}
+          <div className="absolute left-1/2 top-1/2 font-black text-2xl sm:text-3xl text-rose-300 drop-shadow-[0_2px_10px_rgba(244,63,94,0.9)] animate-float-damage tabular-nums">
+            -{activeVfx.amount}
+          </div>
+        </div>
+      )}
+
+      {/* Transient Heal VFX: Smooth Fade-in Rising Green Crosses (NO rings) */}
+      {activeVfx?.type === 'heal' && (
+        <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          <div className="absolute inset-0 bg-gradient-to-t from-emerald-500/30 via-emerald-400/12 to-transparent animate-heal-shimmer" />
+          {CROSS_LAYOUTS.map((cross, cIdx) => (
+            <svg
+              key={cIdx}
+              viewBox="0 0 24 24"
+              style={{ left: cross.left, bottom: cross.bottom, animationDelay: cross.delay }}
+              className={`absolute ${cross.size} text-emerald-300 opacity-0 animate-cross-float-up drop-shadow-[0_0_8px_rgba(52,211,153,0.8)]`}
+              aria-hidden="true"
+            >
+              <path fill="currentColor" d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z" />
+            </svg>
+          ))}
+          <div className="absolute left-1/2 top-1/2 font-black text-2xl sm:text-3xl text-emerald-300 drop-shadow-[0_2px_10px_rgba(16,185,129,0.9)] animate-float-heal tabular-nums">
+            +{activeVfx.amount}
+          </div>
+        </div>
+      )}
+
+      {/* Top Row: Identity Badge + Generic Player Counter (offset left in portrait top or when menu icon sits top-left) */}
+      <div
+        className={`relative z-10 flex items-center justify-between gap-2 ${
+          !isLandscapeLayout && idx === 1 && !flipTopPlayer
+            ? 'pl-11'
+            : isLandscapeLayout && idx === 0
+              ? 'pl-11'
+              : ''
+        }`}
+      >
+        <button
+          type="button"
+          onClick={(e) => onOpenProfile(e)}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/70 border border-cyan-400/25 hover:border-cyan-300/60 transition-colors max-w-[58%]"
+        >
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0"
+            style={{
+              backgroundColor: player.barColor,
+              boxShadow: `0 0 8px ${player.barColor}`,
+            }}
+          />
+          <span className="text-[11px] font-black tracking-wider text-cyan-200 shrink-0">
+            {playerLabel}
+          </span>
+          <span className="text-xs font-semibold text-slate-200 truncate">
+            {player.name || defaultName}
+          </span>
+          <EditPencilIcon className="w-3 h-3 text-slate-400 shrink-0" />
+        </button>
+
+        {/* Generic 1-Tap Counter Widget (Independent of Active Turn) */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative flex items-center rounded-full bg-slate-950/80 border border-cyan-400/30 p-0.5 shadow-sm shrink-0"
+        >
+          {spark && (
+            <span
+              key={spark.key}
+              className={`pointer-events-none absolute -top-4 right-2 text-xs font-black tabular-nums ${
+                spark.delta >= 0 ? 'text-cyan-300 animate-spark-up' : 'text-amber-300 animate-spark-down'
+              }`}
+            >
+              {spark.delta >= 0 ? `+${spark.delta}` : spark.delta}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => onAdjustCounter(-1, e)}
+            disabled={countVal <= 0}
+            aria-label={`Restar contador ${playerLabel}`}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-slate-300 hover:bg-slate-800 active:scale-90 disabled:opacity-35 transition"
+          >
+            <MinusIcon className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => onOpenCounter(e)}
+            className="px-2 h-7 flex items-center gap-1 text-cyan-100 hover:text-amber-200 transition-colors"
+            title="Configurar contador"
+          >
+            <CounterCrystalIcon className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <span className="text-[10px] font-bold text-slate-300 hidden sm:inline max-w-[60px] truncate">
+              {countLabel}
+            </span>
+            <span
+              key={`${idx}-${countVal}`}
+              className="text-xs font-black tabular-nums text-white animate-counter-pop"
+            >
+              {countVal}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => onAdjustCounter(1, e)}
+            aria-label={`Sumar contador ${playerLabel}`}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-cyan-200 hover:bg-cyan-500/20 active:scale-90 transition"
+          >
+            <PlusIcon className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Center LP Readout */}
+      <div className="relative z-10 flex flex-col items-center justify-center my-auto py-1">
+        <span
+          className={`font-black tabular-nums tracking-tight leading-none ${
+            isShortViewport ? 'text-5xl sm:text-6xl' : 'text-6xl sm:text-7xl md:text-8xl'
+          } ${isCritical ? 'critical-lp' : 'text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.65)]'}`}
+        >
+          {lpValue}
+        </span>
+      </div>
+
+      {/* Bottom Player Health Bar */}
+      <div className="relative z-10 w-full max-w-md mx-auto">
+        <div className="h-2 w-full rounded-full bg-slate-950/90 border border-slate-800/80 overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-300"
+            style={{
+              width: `${lpPercent}%`,
+              backgroundColor: isCritical ? '#f43f5e' : player.barColor,
+              boxShadow: `0 0 12px ${isCritical ? '#f43f5e' : player.barColor}`,
+            }}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}

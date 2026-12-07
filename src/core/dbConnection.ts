@@ -1,0 +1,308 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import {
+  MAX_LP,
+  type AppStateEntry,
+  type CardMediaRecord,
+  type CardRecord,
+  type CardZone,
+  type DeckRecord,
+  type DeckSlotRecord,
+  type DuelSessionState,
+  type FuzzyCardIndexEntry,
+  type MediaAssetRecord,
+  type MetaState,
+  type PhysicalCopyRecord,
+} from './types';
+
+const DB_NAME = 'duel-vault-db';
+const DB_VERSION = 1;
+export const ALLOWED_AUDIO_MIMES = new Set<string>([
+  'audio/mpeg',
+  'audio/wav',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
+]);
+export const ALLOWED_ZONES = new Set<string>(['MAIN', 'EXTRA', 'SIDE']);
+
+export class DuplicateCardError extends Error {
+  readonly existingCard: CardRecord;
+  constructor(existingCard: CardRecord, matchedTerm: string) {
+    super(`La carta "${matchedTerm}" ya existe en tu colección como "${existingCard.name}".`);
+    this.name = 'DuplicateCardError';
+    this.existingCard = existingCard;
+  }
+}
+
+export class AssembleDriftError extends Error {
+  constructor() {
+    super('El inventario cambió desde la vista previa. Recalcula antes de armar el mazo.');
+    this.name = 'AssembleDriftError';
+  }
+}
+
+export interface DuelVaultDBSchema extends DBSchema {
+  cards: {
+    key: string;
+    value: CardRecord;
+    indexes: {
+      'by-normalizedName': string;
+      'by-normalizedAlias': string;
+    };
+  };
+  card_media: {
+    key: string;
+    value: CardMediaRecord;
+  };
+  physical_copies: {
+    key: string;
+    value: PhysicalCopyRecord;
+    indexes: {
+      'by-card': string;
+      'by-location': string;
+      'by-card-location': [string, string];
+    };
+  };
+  decks: {
+    key: string;
+    value: DeckRecord;
+    indexes: {
+      'by-nameKey': string;
+    };
+  };
+  deck_slots: {
+    key: [string, string, CardZone];
+    value: DeckSlotRecord;
+    indexes: {
+      'by-deck': string;
+      'by-card': string;
+    };
+  };
+  media_assets: {
+    key: string;
+    value: MediaAssetRecord;
+  };
+  app_state: {
+    key: string;
+    value: AppStateEntry;
+  };
+}
+
+let dbPromise: Promise<IDBPDatabase<DuelVaultDBSchema>> | null = null;
+let fuzzyCache: FuzzyCardIndexEntry[] | null = null;
+
+export function getFuzzyCache(): FuzzyCardIndexEntry[] | null {
+  return fuzzyCache;
+}
+
+export function setFuzzyCache(next: FuzzyCardIndexEntry[] | null): void {
+  fuzzyCache = next;
+}
+const versionChangeListeners = new Set<() => void>();
+const syncListeners = new Set<(event: SyncMessage) => void>();
+
+export type SyncMessage =
+  | { type: 'cards-changed' }
+  | { type: 'duel-session-changed' }
+  | { type: 'backup-imported' };
+
+let channel: BroadcastChannel | null = null;
+
+function getSyncChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === 'undefined') return null;
+  if (!channel) {
+    channel = new BroadcastChannel('duel-vault-sync');
+    channel.onmessage = (ev: MessageEvent<SyncMessage>) => {
+      const msg = ev.data;
+      if (msg?.type === 'cards-changed' || msg?.type === 'backup-imported') {
+        fuzzyCache = null;
+      }
+      for (const listener of syncListeners) {
+        listener(msg);
+      }
+    };
+  }
+  return channel;
+}
+
+export function broadcast(msg: SyncMessage): void {
+  try {
+    getSyncChannel()?.postMessage(msg);
+  } catch {
+    // Ignore closed channel
+  }
+}
+
+export function onDbVersionChange(cb: () => void): () => void {
+  versionChangeListeners.add(cb);
+  return () => versionChangeListeners.delete(cb);
+}
+
+export function onSyncEvent(cb: (msg: SyncMessage) => void): () => void {
+  getSyncChannel();
+  syncListeners.add(cb);
+  return () => syncListeners.delete(cb);
+}
+
+export async function getDb(): Promise<IDBPDatabase<DuelVaultDBSchema>> {
+  getSyncChannel();
+  if (!dbPromise) {
+    dbPromise = openDB<DuelVaultDBSchema>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        const cards = db.createObjectStore('cards', { keyPath: 'id' });
+        cards.createIndex('by-normalizedName', 'normalizedName', { unique: true });
+        cards.createIndex('by-normalizedAlias', 'normalizedAliases', { multiEntry: true });
+
+        db.createObjectStore('card_media', { keyPath: 'cardId' });
+
+        const copies = db.createObjectStore('physical_copies', { keyPath: 'id' });
+        copies.createIndex('by-card', 'cardId');
+        copies.createIndex('by-location', 'locationDeckId');
+        copies.createIndex('by-card-location', ['cardId', 'locationDeckId']);
+
+        const decks = db.createObjectStore('decks', { keyPath: 'id' });
+        decks.createIndex('by-nameKey', 'nameKey', { unique: true });
+
+        const slots = db.createObjectStore('deck_slots', {
+          keyPath: ['deckId', 'cardId', 'zone'],
+        });
+        slots.createIndex('by-deck', 'deckId');
+        slots.createIndex('by-card', 'cardId');
+
+        db.createObjectStore('media_assets', { keyPath: 'id' });
+        db.createObjectStore('app_state', { keyPath: 'key' });
+      },
+      blocking() {
+        if (dbPromise) {
+          void dbPromise.then((conn) => conn.close());
+          dbPromise = null;
+        }
+        for (const cb of versionChangeListeners) cb();
+      },
+      terminated() {
+        dbPromise = null;
+      },
+    });
+  }
+  return dbPromise;
+}
+
+export async function resetDbConnectionForTests(): Promise<void> {
+  if (dbPromise) {
+    const conn = await dbPromise.catch(() => null);
+    conn?.close();
+    dbPromise = null;
+  }
+  fuzzyCache = null;
+}
+
+export function defaultDuelSession(): DuelSessionState {
+  return {
+    players: [
+      { lp: 8000, barColor: '#22d3ee', counter: 0 },
+      { lp: 8000, barColor: '#f43f5e', counter: 0 },
+    ],
+    turn: { number: 1, activePlayer: 0, phase: 'DP' },
+    history: [],
+    timer: {
+      enabled: false,
+      durationSec: 40 * 60,
+      anchorMs: null,
+      accumulatedMs: 0,
+      running: false,
+    },
+  };
+}
+
+export function createDefaultMeta(): MetaState {
+  return { changesSinceBackup: 0 };
+}
+
+export async function bumpChangesInTx(store: {
+  get(key: 'meta'): Promise<AppStateEntry | undefined>;
+  put(value: AppStateEntry): Promise<unknown>;
+}): Promise<void> {
+  const existing = await store.get('meta');
+  const prev = existing?.key === 'meta' ? existing.value : createDefaultMeta();
+  await store.put({
+    key: 'meta',
+    value: { ...prev, changesSinceBackup: prev.changesSinceBackup + 1 },
+    updatedAt: Date.now(),
+  });
+}
+
+export async function getAppState<K extends AppStateEntry['key']>(
+  key: K,
+): Promise<Extract<AppStateEntry, { key: K }> | null> {
+  const db = await getDb();
+  const entry = await db.get('app_state', key);
+  return (entry as Extract<AppStateEntry, { key: K }> | undefined) ?? null;
+}
+
+export async function setAppState(entry: AppStateEntry): Promise<void> {
+  const db = await getDb();
+  await db.put('app_state', entry);
+  if (entry.key === 'duel_session') {
+    broadcast({ type: 'duel-session-changed' });
+  }
+}
+
+export async function migrateFromV1LocalStorage(): Promise<{ migrated: boolean }> {
+  const db = await getDb();
+  const raw = typeof globalThis.localStorage !== 'undefined'
+    ? globalThis.localStorage.getItem('duel-state')
+    : null;
+
+  let parsedV1: { lp?: unknown; colors?: unknown } | null = null;
+  if (raw) {
+    try {
+      parsedV1 = JSON.parse(raw) as { lp?: unknown; colors?: unknown };
+    } catch {
+      parsedV1 = null;
+    }
+  }
+
+  const tx = db.transaction('app_state', 'readwrite');
+  const metaEntry = await tx.store.get('meta');
+  const metaVal = metaEntry?.key === 'meta' ? metaEntry.value : createDefaultMeta();
+  if (metaVal.migratedFrom === 'v1') {
+    await tx.done;
+    return { migrated: false };
+  }
+
+  let migratedSession = false;
+  if (parsedV1 && Array.isArray(parsedV1.lp) && parsedV1.lp.length === 2) {
+    const existingSession = await tx.store.get('duel_session');
+    if (!existingSession) {
+      const base = defaultDuelSession();
+      const clampLp = (v: unknown, fallback: number): number => {
+        const n = typeof v === 'number' ? Math.trunc(v) : Number.NaN;
+        if (!Number.isFinite(n) || n < 0) return fallback;
+        return Math.min(MAX_LP, n);
+      };
+      const validColor = (c: unknown, fallback: string): string =>
+        typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
+
+      const colors = Array.isArray(parsedV1.colors) ? parsedV1.colors : [];
+      base.players[0] = {
+        lp: clampLp(parsedV1.lp[0], 8000),
+        barColor: validColor(colors[0], base.players[0].barColor),
+      };
+      base.players[1] = {
+        lp: clampLp(parsedV1.lp[1], 8000),
+        barColor: validColor(colors[1], base.players[1].barColor),
+      };
+      await tx.store.put({ key: 'duel_session', value: base, updatedAt: Date.now() });
+      migratedSession = true;
+    }
+  }
+
+  await tx.store.put({
+    key: 'meta',
+    value: { ...metaVal, migratedFrom: 'v1' },
+    updatedAt: Date.now(),
+  });
+  await tx.done;
+  return { migrated: migratedSession };
+}
+
