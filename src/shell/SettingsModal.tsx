@@ -11,6 +11,8 @@ import type { LicenseState, MetaState } from '../core/types';
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenSpikeLab?: () => void;
+  onDataRestored?: () => void;
 }
 
 export async function shareOrDownloadBlob(
@@ -43,7 +45,7 @@ export async function shareOrDownloadBlob(
   return 'downloaded';
 }
 
-export function SettingsModal({ open, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }: SettingsModalProps) {
   const [meta, setMeta] = useState<MetaState>({ changesSinceBackup: 0 });
   const [includeMedia, setIncludeMedia] = useState(true);
   const [prepared, setPrepared] = useState<PreparedBackup | null>(null);
@@ -111,6 +113,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       setBackupMsg(
         `Restaurado: ${res.restoredCards} cartas y ${res.restoredDecks} mazos. Guarda el respaldo de seguridad previo si lo necesitas.`,
       );
+      onDataRestored?.();
     } catch (err) {
       setBackupMsg(err instanceof Error ? err.message : 'Error al importar respaldo ZIP.');
     } finally {
@@ -253,6 +256,18 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         </section>
 
         {/* Licencias Open Source & Aviso Legal */}
+        {onOpenSpikeLab && (
+          <button
+            onClick={() => {
+              onClose();
+              onOpenSpikeLab();
+            }}
+            className="py-2 px-3 rounded-xl border border-zinc-800 bg-zinc-950/70 hover:bg-zinc-800 text-xs text-zinc-300 font-semibold"
+          >
+            Abrir Laboratorio de Pruebas (Fase 0)
+          </button>
+        )}
+
         <section className="flex flex-col gap-1.5 text-xs text-zinc-400 border-t border-zinc-800 pt-3">
           <p className="font-semibold text-zinc-300">Aviso de no afiliación y Licencias</p>
           <p>

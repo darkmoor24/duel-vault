@@ -1,26 +1,38 @@
-import { useEffect } from 'react';
-import { migrateFromV1LocalStorage } from './core/db';
+import { useCallback, useEffect, useState } from 'react';
+import { migrateFromV1LocalStorage, onSyncEvent } from './core/db';
+import { DuelPanel } from './duel/DuelPanel';
 import { Fase0SpikeLab } from './shell/Fase0SpikeLab';
 import { SettingsModal } from './shell/SettingsModal';
 import { usePwaShell, type ShellTab } from './shell/usePwaShell';
+import { CollectionView } from './vault/CollectionView';
+import { DecksView } from './vault/DecksView';
 
-const TABS: Array<{ id: ShellTab; label: string }> = [
+const MAIN_TABS: Array<{ id: Exclude<ShellTab, 'spike'>; label: string }> = [
   { id: 'duel', label: 'Duelo' },
   { id: 'decks', label: 'Mazos' },
   { id: 'collection', label: 'Colección' },
-  { id: 'spike', label: 'Lab F0' },
 ];
 
 export function App() {
-  const shell = usePwaShell('spike');
+  const shell = usePwaShell('duel');
+  const [syncVersion, setSyncVersion] = useState(0);
+
+  const bumpSync = useCallback(() => {
+    setSyncVersion((v) => v + 1);
+  }, []);
 
   useEffect(() => {
     void migrateFromV1LocalStorage();
-  }, []);
+    return onSyncEvent((msg) => {
+      if (msg.type === 'cards-changed' || msg.type === 'backup-imported') {
+        bumpSync();
+      }
+    });
+  }, [bumpSync]);
 
   return (
     <div className="flex flex-col h-[100dvh] w-full bg-zinc-950 text-zinc-100 safe-pt overflow-hidden">
-      {/* Banners de estado del shell */}
+      {/* Banners de estado */}
       {shell.isIosBrowserTab && (
         <div className="bg-amber-950/90 border-b border-amber-700/60 px-3 py-2 text-xs text-amber-200 text-center">
           iOS: instala la app en Pantalla de Inicio antes de registrar tu colección (Safari y la app
@@ -50,53 +62,30 @@ export function App() {
         </div>
       )}
 
-      {/* Contenido de pestañas (manteniendo vivo Lab / vistas al cambiar) */}
-      <div className={shell.activeTab === 'spike' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+      {/* DuelPanel permanece montado para conservar temporizador/audio al cambiar pestaña */}
+      <div className={shell.activeTab === 'duel' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+        <DuelPanel />
+      </div>
+
+      {shell.activeTab === 'decks' && (
+        <DecksView syncVersion={syncVersion} onDataChanged={bumpSync} />
+      )}
+
+      {shell.activeTab === 'collection' && (
+        <CollectionView syncVersion={syncVersion} onDataChanged={bumpSync} />
+      )}
+
+      {shell.activeTab === 'spike' && (
         <Fase0SpikeLab
           wakeLockStatus={shell.wakeLockStatus}
           wakeLockDesired={shell.wakeLockDesired}
           onToggleWakeLock={shell.toggleWakeLock}
         />
-      </div>
-
-      {shell.activeTab === 'duel' && (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
-          <h2 className="text-lg font-bold">Panel de Duelo v2 (Fase 2A)</h2>
-          <p className="text-xs text-zinc-400 max-w-sm">
-            Siguiente módulo tras validar el Lab de Fase 0 en tu Android 15. Ya puedes probar el
-            teclado 180°, audio y Wake Lock dentro de <strong>Lab F0</strong>.
-          </p>
-          <button
-            onClick={() => shell.navigateTab('spike')}
-            className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold"
-          >
-            Ir a Lab F0
-          </button>
-        </div>
       )}
 
-      {shell.activeTab === 'decks' && (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
-          <h2 className="text-lg font-bold">Gestor de Mazos Físicos (Fase 2B)</h2>
-          <p className="text-xs text-zinc-400 max-w-sm">
-            Almacenamiento IndexedDB, validación de zonas y algoritmo &ldquo;Ausente en deck&rdquo;
-            ya están implementados y probados en <code>core-storage</code>.
-          </p>
-        </div>
-      )}
-
-      {shell.activeTab === 'collection' && (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
-          <h2 className="text-lg font-bold">Colección y Escáner (Fases 2B y 3)</h2>
-          <p className="text-xs text-zinc-400 max-w-sm">
-            Prueba desde ya la captura con 1 foto + OCR offline en la pestaña <strong>Lab F0</strong>.
-          </p>
-        </div>
-      )}
-
-      {/* Barra de navegación móvil inferior */}
+      {/* Barra de navegación inferior */}
       <nav className="shrink-0 bg-zinc-900/95 border-t border-zinc-800 safe-pb px-2 py-1.5 flex items-center justify-around gap-1">
-        {TABS.map((tab) => (
+        {MAIN_TABS.map((tab) => (
           <button
             key={tab.id}
             onClick={() => shell.navigateTab(tab.id)}
@@ -112,13 +101,18 @@ export function App() {
         <button
           onClick={shell.openSettings}
           aria-label="Ajustes"
-          className="px-3 py-2 rounded-xl text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+          className="px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
         >
           ⚙
         </button>
       </nav>
 
-      <SettingsModal open={shell.settingsOpen} onClose={shell.closeSettings} />
+      <SettingsModal
+        open={shell.settingsOpen}
+        onClose={shell.closeSettings}
+        onOpenSpikeLab={() => shell.navigateTab('spike')}
+        onDataRestored={bumpSync}
+      />
     </div>
   );
 }

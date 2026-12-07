@@ -5,7 +5,7 @@ import { onDbVersionChange } from '../core/db';
 export type ShellTab = 'duel' | 'decks' | 'collection' | 'spike';
 export type WakeLockStatus = 'idle' | 'active' | 'unsupported' | 'denied';
 
-export function usePwaShell(defaultTab: ShellTab = 'spike') {
+export function usePwaShell(defaultTab: ShellTab = 'duel') {
   const [activeTab, setActiveTabState] = useState<ShellTab>(defaultTab);
   const [settingsOpen, setSettingsOpenState] = useState(false);
   const [wakeLockStatus, setWakeLockStatus] = useState<WakeLockStatus>('idle');
