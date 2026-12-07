@@ -1279,3 +1279,367 @@ export async function importBackupZip(zipBytes: Uint8Array): Promise<RestoreBack
     restoredDecks: manifest.decks.length,
   };
 }
+
+export interface CardWithLocationSummary {
+  card: CardRecord;
+  totalCopies: number;
+  locations: Array<{ deckId: string; label: string; count: number }>;
+  hasMedia: boolean;
+}
+
+export async function listCardsWithLocations(): Promise<CardWithLocationSummary[]> {
+  const db = await getDb();
+  const tx = db.transaction(['cards', 'physical_copies', 'decks', 'card_media'], 'readonly');
+  const [cards, copies, decks, mediaKeys] = await Promise.all([
+    tx.objectStore('cards').getAll(),
+    tx.objectStore('physical_copies').getAll(),
+    tx.objectStore('decks').getAll(),
+    tx.objectStore('card_media').getAllKeys(),
+  ]);
+  await tx.done;
+
+  const deckNames = new Map(decks.map((d) => [d.id, d.name]));
+  const mediaSet = new Set(mediaKeys);
+  const copiesByCard = new Map<string, Map<string, number>>();
+  const totalByCard = new Map<string, number>();
+
+  for (const copy of copies) {
+    totalByCard.set(copy.cardId, (totalByCard.get(copy.cardId) ?? 0) + 1);
+    let locMap = copiesByCard.get(copy.cardId);
+    if (!locMap) {
+      locMap = new Map<string, number>();
+      copiesByCard.set(copy.cardId, locMap);
+    }
+    locMap.set(copy.locationDeckId, (locMap.get(copy.locationDeckId) ?? 0) + 1);
+  }
+
+  return cards
+    .map((card) => {
+      const locMap = copiesByCard.get(card.id) ?? new Map<string, number>();
+      const locations = Array.from(locMap.entries())
+        .map(([deckId, count]) => ({
+          deckId,
+          label: deckId === BINDER_LOCATION ? 'Carpeta' : (deckNames.get(deckId) ?? 'Otro mazo'),
+          count,
+        }))
+        .sort((a, b) => {
+          if (a.deckId === BINDER_LOCATION) return 1;
+          if (b.deckId === BINDER_LOCATION) return -1;
+          return a.label.localeCompare(b.label);
+        });
+      return {
+        card,
+        totalCopies: totalByCard.get(card.id) ?? 0,
+        locations,
+        hasMedia: mediaSet.has(card.id),
+      };
+    })
+    .sort((a, b) => a.card.name.localeCompare(b.card.name));
+}
+
+export async function getCardMediaBlob(cardId: string): Promise<Blob | null> {
+  const db = await getDb();
+  const row = await db.get('card_media', cardId);
+  return row?.blob ?? null;
+}
+
+export interface CardPhysicalSummary {
+  totalCopies: number;
+  inBinder: number;
+  inDecks: Array<{ deckId: string; deckName: string; count: number }>;
+  usedInDecks: Array<{ deckId: string; deckName: string; quantity: number }>;
+}
+
+export async function getCardPhysicalSummary(cardId: string): Promise<CardPhysicalSummary> {
+  const db = await getDb();
+  const tx = db.transaction(['physical_copies', 'deck_slots', 'decks'], 'readonly');
+  const [copies, slots, decks] = await Promise.all([
+    tx.objectStore('physical_copies').index('by-card').getAll(cardId),
+    tx.objectStore('deck_slots').index('by-card').getAll(cardId),
+    tx.objectStore('decks').getAll(),
+  ]);
+  await tx.done;
+
+  const deckNames = new Map(decks.map((d) => [d.id, d.name]));
+  let inBinder = 0;
+  const deckCopyCounts = new Map<string, number>();
+  for (const copy of copies) {
+    if (copy.locationDeckId === BINDER_LOCATION) {
+      inBinder++;
+    } else {
+      deckCopyCounts.set(
+        copy.locationDeckId,
+        (deckCopyCounts.get(copy.locationDeckId) ?? 0) + 1,
+      );
+    }
+  }
+
+  const slotQtyByDeck = new Map<string, number>();
+  for (const slot of slots) {
+    slotQtyByDeck.set(slot.deckId, (slotQtyByDeck.get(slot.deckId) ?? 0) + slot.quantity);
+  }
+
+  return {
+    totalCopies: copies.length,
+    inBinder,
+    inDecks: Array.from(deckCopyCounts.entries())
+      .map(([deckId, count]) => ({
+        deckId,
+        deckName: deckNames.get(deckId) ?? 'Otro mazo',
+        count,
+      }))
+      .sort((a, b) => a.deckName.localeCompare(b.deckName)),
+    usedInDecks: Array.from(slotQtyByDeck.entries())
+      .map(([deckId, quantity]) => ({
+        deckId,
+        deckName: deckNames.get(deckId) ?? 'Otro mazo',
+        quantity,
+      }))
+      .sort((a, b) => a.deckName.localeCompare(b.deckName)),
+  };
+}
+
+export async function addPhysicalCopies(
+  cardId: string,
+  count: number,
+  locationDeckId = BINDER_LOCATION,
+): Promise<void> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error('La cantidad de copias a agregar debe ser >= 1.');
+  }
+  const db = await getDb();
+  const now = Date.now();
+  const tx = db.transaction(['cards', 'decks', 'physical_copies', 'app_state'], 'readwrite');
+  const card = await tx.objectStore('cards').get(cardId);
+  if (!card) throw new Error('La carta no existe.');
+  if (locationDeckId !== BINDER_LOCATION) {
+    const deck = await tx.objectStore('decks').get(locationDeckId);
+    if (!deck) throw new Error('El mazo destino no existe.');
+  }
+  const copiesStore = tx.objectStore('physical_copies');
+  for (let i = 0; i < count; i++) {
+    await copiesStore.put({ id: generateId(), cardId, locationDeckId, updatedAt: now });
+  }
+  await bumpChangesInTx(tx.objectStore('app_state'));
+  await tx.done;
+}
+
+export async function removePhysicalCopiesFromBinder(
+  cardId: string,
+  count: number,
+): Promise<number> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error('La cantidad a quitar debe ser >= 1.');
+  }
+  const db = await getDb();
+  const tx = db.transaction(['physical_copies', 'app_state'], 'readwrite');
+  const copiesStore = tx.objectStore('physical_copies');
+  const binderCopies = await copiesStore
+    .index('by-card-location')
+    .getAll([cardId, BINDER_LOCATION]);
+  const toDelete = Math.min(count, binderCopies.length);
+  for (let i = 0; i < toDelete; i++) {
+    const copy = binderCopies[i];
+    if (copy) await copiesStore.delete(copy.id);
+  }
+  if (toDelete > 0) {
+    await bumpChangesInTx(tx.objectStore('app_state'));
+  }
+  await tx.done;
+  return toDelete;
+}
+
+export async function movePhysicalCopies(
+  cardId: string,
+  fromDeckId: string,
+  toDeckId: string,
+  count: number,
+): Promise<number> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error('La cantidad a mover debe ser >= 1.');
+  }
+  if (fromDeckId === toDeckId) return 0;
+
+  const db = await getDb();
+  const now = Date.now();
+  const tx = db.transaction(['decks', 'physical_copies', 'app_state'], 'readwrite');
+  if (toDeckId !== BINDER_LOCATION) {
+    const deck = await tx.objectStore('decks').get(toDeckId);
+    if (!deck) throw new Error('El mazo destino no existe.');
+  }
+  const copiesStore = tx.objectStore('physical_copies');
+  const candidates = await copiesStore.index('by-card-location').getAll([cardId, fromDeckId]);
+  const toMove = Math.min(count, candidates.length);
+  for (let i = 0; i < toMove; i++) {
+    const copy = candidates[i];
+    if (copy) {
+      await copiesStore.put({ ...copy, locationDeckId: toDeckId, updatedAt: now });
+    }
+  }
+  if (toMove > 0) {
+    await bumpChangesInTx(tx.objectStore('app_state'));
+  }
+  await tx.done;
+  return toMove;
+}
+
+export interface DeckSummaryItem {
+  deck: DeckRecord;
+  validity: DeckValidityReport;
+  missingPhysicalCount: number;
+  presentPhysicalCount: number;
+  totalNeededCount: number;
+}
+
+export async function listDecksWithSummaries(): Promise<DeckSummaryItem[]> {
+  const db = await getDb();
+  const tx = db.transaction(['decks', 'deck_slots', 'physical_copies', 'cards'], 'readonly');
+  const [decks, allSlots, allCopies, allCards] = await Promise.all([
+    tx.objectStore('decks').getAll(),
+    tx.objectStore('deck_slots').getAll(),
+    tx.objectStore('physical_copies').getAll(),
+    tx.objectStore('cards').getAll(),
+  ]);
+  await tx.done;
+
+  const cardNames = new Map(allCards.map((c) => [c.id, c.name]));
+  const slotsByDeck = new Map<string, DeckSlotRecord[]>();
+  for (const s of allSlots) {
+    const list = slotsByDeck.get(s.deckId) ?? [];
+    list.push(s);
+    slotsByDeck.set(s.deckId, list);
+  }
+
+  const copiesByDeckAndCard = new Map<string, number>();
+  for (const c of allCopies) {
+    const k = `${c.locationDeckId}:${c.cardId}`;
+    copiesByDeckAndCard.set(k, (copiesByDeckAndCard.get(k) ?? 0) + 1);
+  }
+
+  return decks
+    .map((deck) => {
+      const slots = slotsByDeck.get(deck.id) ?? [];
+      const validity = buildValidityReport(deck, slots, cardNames);
+      const neededByCard = new Map<string, number>();
+      for (const s of slots) {
+        neededByCard.set(s.cardId, (neededByCard.get(s.cardId) ?? 0) + s.quantity);
+      }
+
+      let totalNeededCount = 0;
+      let presentPhysicalCount = 0;
+      let missingPhysicalCount = 0;
+      for (const [cardId, needed] of neededByCard) {
+        totalNeededCount += needed;
+        const present = Math.min(needed, copiesByDeckAndCard.get(`${deck.id}:${cardId}`) ?? 0);
+        presentPhysicalCount += present;
+        missingPhysicalCount += Math.max(0, needed - present);
+      }
+
+      return {
+        deck,
+        validity,
+        missingPhysicalCount,
+        presentPhysicalCount,
+        totalNeededCount,
+      };
+    })
+    .sort((a, b) => b.deck.updatedAt - a.deck.updatedAt);
+}
+
+export interface DeckDetailsResult {
+  deck: DeckRecord;
+  slots: DeckSlotRecord[];
+  cardsById: Record<string, CardRecord>;
+  validity: DeckValidityReport;
+  statusByCardId: Record<string, DeckCardPhysicalStatus>;
+}
+
+export async function getDeckDetails(deckId: string): Promise<DeckDetailsResult> {
+  const db = await getDb();
+  const tx = db.transaction(['decks', 'deck_slots', 'cards', 'physical_copies'], 'readonly');
+  const [deck, allDecks, slots, allCopies] = await Promise.all([
+    tx.objectStore('decks').get(deckId),
+    tx.objectStore('decks').getAll(),
+    tx.objectStore('deck_slots').index('by-deck').getAll(deckId),
+    tx.objectStore('physical_copies').getAll(),
+  ]);
+  if (!deck) throw new Error('El mazo no existe.');
+
+  const cardsById: Record<string, CardRecord> = {};
+  const cardNames = new Map<string, string>();
+  const neededByCard = new Map<string, number>();
+  for (const s of slots) {
+    neededByCard.set(s.cardId, (neededByCard.get(s.cardId) ?? 0) + s.quantity);
+    if (!cardsById[s.cardId]) {
+      const card = await tx.objectStore('cards').get(s.cardId);
+      if (card) {
+        cardsById[s.cardId] = card;
+        cardNames.set(card.id, card.name);
+      }
+    }
+  }
+  await tx.done;
+
+  const deckNames = new Map(allDecks.map((d) => [d.id, d.name]));
+  const copiesByCard = new Map<string, PhysicalCopyRecord[]>();
+  for (const copy of allCopies) {
+    if (!neededByCard.has(copy.cardId)) continue;
+    const list = copiesByCard.get(copy.cardId) ?? [];
+    list.push(copy);
+    copiesByCard.set(copy.cardId, list);
+  }
+
+  const statusByCardId: Record<string, DeckCardPhysicalStatus> = {};
+  for (const [cardId, needed] of neededByCard) {
+    const copies = copiesByCard.get(cardId) ?? [];
+    let present = 0;
+    let inBinder = 0;
+    const elsewhereCounts = new Map<string, number>();
+    for (const copy of copies) {
+      if (copy.locationDeckId === deckId) present++;
+      else if (copy.locationDeckId === BINDER_LOCATION) inBinder++;
+      else {
+        elsewhereCounts.set(
+          copy.locationDeckId,
+          (elsewhereCounts.get(copy.locationDeckId) ?? 0) + 1,
+        );
+      }
+    }
+    statusByCardId[cardId] = {
+      cardId,
+      needed,
+      present,
+      inBinder,
+      elsewhere: Array.from(elsewhereCounts.entries())
+        .map(([otherId, count]) => ({
+          deckId: otherId,
+          deckName: deckNames.get(otherId) ?? 'Mazo desconocido',
+          count,
+        }))
+        .sort((a, b) => a.deckName.localeCompare(b.deckName)),
+      notOwned: Math.max(0, needed - copies.length),
+    };
+  }
+
+  return {
+    deck,
+    slots,
+    cardsById,
+    validity: buildValidityReport(deck, slots, cardNames),
+    statusByCardId,
+  };
+}
+
+export async function getCustomAudioAsset(id = 'damage-sfx'): Promise<MediaAssetRecord | null> {
+  const db = await getDb();
+  const row = await db.get('media_assets', id);
+  return row ?? null;
+}
+
+export async function deleteCustomAudioAsset(id = 'damage-sfx'): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(['media_assets', 'app_state'], 'readwrite');
+  await tx.objectStore('media_assets').delete(id);
+  await bumpChangesInTx(tx.objectStore('app_state'));
+  await tx.done;
+}
