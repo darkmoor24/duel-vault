@@ -3,42 +3,57 @@ name: duel-vault-ui
 description: >-
   Orchestrates UI/UX improvements for Duel Vault PWA (v2). Use whenever designing,
   refactoring, styling, auditing, or polishing any interface, modal, drawer, HUD,
-  VFX, or layout in this repository (DuelPanel, SettingsModal, DecksView, DeckEditor,
-  CollectionView, CardScannerModal, SideNavDrawer, or src/index.css).
+  VFX, or layout in this repository (DuelPanel, PlayerStage, DuelHud, DuelSimpleModals,
+  DuelPlayerModals, DuelStartModal, DuelToolsDrawer, SettingsModal, DecksView,
+  DeckEditor, CollectionView, CardScannerModal, SideNavDrawer, or src/index.css).
 ---
 
 # Duel Vault UI Orchestrator
 
-Routes UI tasks (React 18 + TypeScript + Tailwind + Vite PWA) to the right installed skills while saving tokens and respecting `AGENTS.md`.
+Routes UI/UX tasks in Duel Vault PWA (React 18 + TypeScript + Tailwind + Vite PWA)
+through the full engineering skill chain while minimizing token spend and respecting
+`AGENTS.md` and `CAPABILITY-MAP.md`.
 
-## Step 1 - Save tokens before reading code
+## Phase 1 — Context & Scope (Save Tokens First)
 
-1. If `graphify-out/graph.json` exists, query it first (interpreter in `graphify-out/.graphify_python`, else `C:\Users\darkm\AppData\Local\Programs\Python\Python312\python.exe`): `graphify query "<question>"` / `graphify explain "<node>"`. Read only the files/line ranges it points to.
-2. Oversized-file gate: avoid piling features into UI files above ~25 KB. Activate `code-simplification` + `ponytail` and extract focused subcomponents first (see `src/duel/`).
-3. After structural changes, refresh the graph: `graphify update .`.
+1. **Context Engineering + Graph-First (`context-engineering` + `graphify`):**
+   - Query `graphify-out/graph.json` first (`& (Get-Content graphify-out\.graphify_python) -m graphify.cli query "<question>" --budget 1200`) instead of reading whole files.
+   - Read only the exact files and line ranges needed.
+   - Oversized-file gate: if a UI file exceeds ~25 KB, apply `code-simplification` + `ponytail` to extract focused subcomponents before adding features.
+   - Refresh the graph after structural changes (`graphify`).
+2. **Clarify Before Guessing (`using-agent-skills`, `interview-me`, `idea-refine`, `spec-driven-development`):**
+   - Surface assumptions explicitly before non-trivial UI work.
+   - If requirements are ambiguous, run `interview-me` (1 question at a time until >=95% confidence) or `idea-refine` before coding.
+   - Keep `CAPABILITY-MAP.md` module boundaries intact (`duel-panel` decoupled from `vault-decks`, zero import cycles).
+3. **Optional Visual Mockup (`generative_ui`):**
+   - For major HUD/layout changes, optionally render a compact HTML/Tailwind preview inline before editing `src/`.
 
-## Step 2 - Load skills before editing UI
+## Phase 2 — Load UI & Engineering Skills
 
-**Always (core combo)**
-- `ui-ux-pro-max` (`C:\Users\darkm\.gemini\config\skills\ui-ux-pro-max\SKILL.md`): design-system consistency, WCAG contrast, touch targets >= 44x44 px (also on 180-degree rotated controls), typography, spacing. Main driver for SettingsModal, DecksView, DeckEditor, CollectionView, CardScannerModal. Its `scripts/search.py` must be run with `C:\Users\darkm\AppData\Local\Programs\Python\Python312\python.exe` (plain `python` is the WindowsApps stub).
-- `frontend-ui-engineering`: real accessibility, responsive (portrait/landscape/short viewports), loading/empty/error states.
-- `game-ui-design` (duel HUD only): tabletop glance readability, LP/phase/counter/health-bar separation, safe zones, critical LP (<= 2000). Ignore gamepad and 4K TV rules.
+### Core UI Combo (Always Apply)
+- **`ui-ux-pro-max`** (`C:\Users\darkm\.gemini\config\skills\ui-ux-pro-max\SKILL.md`): design-system consistency, WCAG contrast, touch targets >= 44x44 px (including 180-deg rotated controls), typography, spacing. Main driver for `SettingsModal`, `DecksView`, `DeckEditor`, `CollectionView`, `CardScannerModal`. Run `scripts/search.py` with `C:\Users\darkm\AppData\Local\Programs\Python\Python312\python.exe`.
+- **`frontend-ui-engineering`**: accessible semantics, responsive (`portrait` / `landscape` / short viewports), clean loading/empty/error states.
+- **`game-ui-design`** (duel HUD only): tabletop glance readability, clear LP / counter / health-bar / phase hierarchy, safe zones, critical LP (<= 2000). **Ignore** gamepad and 4K TV rules.
 
-**Selective**
-- `antigravity-design-expert`: only for Cyber-Arena CSS 3D depth, glassmorphism, coin/drawer/modal transitions. Pure CSS + Tailwind. Do NOT add GSAP/Motion/Rive/tsParticles without explicit user approval (AGENTS.md: ask before runtime deps / precache growth).
+### Selective Visual Polish
+- **`antigravity-design-expert`**: ONLY for Cyber-Arena CSS 3D depth, glassmorphism, custom scrollbars, 3D coin/die, and drawer/modal transitions using **pure CSS + Tailwind**. Do NOT add GSAP/Motion/Rive/tsParticles without explicit user approval (`AGENTS.md`).
 
-**Refactor pair:** `code-simplification` + `ponytail` - minimal diffs, no speculative abstractions.
+### Execution & Quality Discipline (Always Apply)
+- **`incremental-implementation`**: deliver in thin, verifiable slices (fix bug -> layout -> HUD -> modals -> 3D -> verify each) rather than one giant edit.
+- **`ponytail`** + **`code-simplification`**: smallest complete diff that solves the ask, zero speculative wrappers, preserve exact behavior when refactoring.
+- **`performance-optimization`**: animate only GPU-composited properties (`transform`, `opacity`), avoid layout thrash or continuous `box-shadow`/`filter` animations, and keep `vite-plugin-pwa` precache lean.
 
-**Never activate here:** `improving-game-quality`, `game-development`.
+### Explicitly Excluded (Do NOT Activate)
+- **`improving-game-quality`** and **`game-development`** (arcade canvas / game-engine skills; not applicable to this React + Tailwind PWA).
 
-## Step 3 - Guardrails
+## Phase 3 — Project Guardrails
 
 - 0 emojis in `src/**/*.tsx`; use SVGs from `src/shell/Icons.tsx`.
-- No third-party TCG/Konami trademarks or external CDNs.
-- `duel-panel` stays decoupled from `vault-decks` and tolerant to IndexedDB failures.
-- Keep `orientation: 'any'` behavior and safe-area insets.
+- 0 third-party TCG/Konami trademarks or external CDNs.
+- Keep `duel-panel` decoupled from `vault-decks` and fault-tolerant to IndexedDB failures.
+- Preserve `orientation: 'any'` responsiveness and `safe-area-inset-*` padding.
 
-## Step 4 - Verify
+## Phase 4 — Verify (Code + Live Visual)
 
-1. `npm run typecheck`, `npm run test`, `npm run build` must exit 0.
-2. Check real rendering with `npm run preview` + `/browser` in mobile portrait and landscape.
+1. `npm run typecheck`, `npm run test`, `npm run build` must all exit `0`.
+2. Verify live rendering on `npm run preview` via `/browser` in both **mobile portrait** and **mobile landscape** viewports.

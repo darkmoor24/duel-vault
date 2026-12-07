@@ -144,7 +144,6 @@ export const SideNavDrawer: React.FC<SideNavDrawerProps> = ({
           <button
             type="button"
             onClick={() => {
-              onClose();
               onOpenSettings();
             }}
             aria-label="Ajustes"

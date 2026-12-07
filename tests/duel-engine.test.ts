@@ -19,6 +19,7 @@ import {
   startTimer,
   undoLastAction,
 } from '../src/duel/engine';
+import { computeDuelSummary } from '../src/duel/duelUi';
 
 describe('duel-panel engine', () => {
   it('applies damage, heal, halve (Math.ceil), and reset with full undo support', () => {
@@ -145,5 +146,20 @@ describe('duel-panel engine', () => {
     s = startNewDuel(s, 1);
     expect(s.players[0].counter).toBe(0);
     expect(s.turn).toEqual({ number: 1, activePlayer: 1, phase: 'DP' });
+  });
+
+  it('computes duel summary totals for turns, damage, and healing', () => {
+    let s = defaultDuelSession();
+    s = applyDamage(s, 0, 1800);
+    s = applyDamage(s, 0, 1200);
+    s = applyHeal(s, 0, 500);
+    s = advancePhase(s);
+    s = applyDamage(s, 1, 2400);
+
+    const summary = computeDuelSummary(s);
+    expect(summary.turns).toBe(1);
+    expect(summary.damageTaken).toEqual([3000, 2400]);
+    expect(summary.healingDone).toEqual([500, 0]);
+    expect(summary.lp).toEqual([5500, 5600]);
   });
 });

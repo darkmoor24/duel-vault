@@ -64,6 +64,7 @@ export function SettingsModal({
   const [license, setLicense] = useState<LicenseState | null>(null);
   const [licenseInput, setLicenseInput] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -149,10 +150,10 @@ export function SettingsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[90dvh] overflow-y-auto border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-4 safe-pb">
+      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[90dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-4 safe-pb">
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
           <h2 className="font-black text-base tracking-wide text-slate-100">
-            Ajustes, Respaldo y Licencia
+            Respaldo y Licencia
           </h2>
           <button
             type="button"
@@ -298,18 +299,31 @@ export function SettingsModal({
           </button>
         )}
 
-        <section className="flex flex-col gap-1.5 text-xs text-slate-400 border-t border-cyan-400/15 pt-3">
-          <p className="font-semibold text-slate-300">Aviso de no afiliación y Licencias</p>
-          <p>
-            Duel Vault es una herramienta genérica independiente para juegos de cartas coleccionables
-            (TCG). No está afiliada, patrocinada ni respaldada por ningún editor oficial. Todas las
-            fotos y audios cargados pertenecen al usuario.
-          </p>
-          <p className="text-slate-500">
-            OCR local impulsado por Tesseract.js y tessdata (Licencia Apache 2.0) + React, Vite,
-            Tailwind CSS e idb (Licencia MIT).
-          </p>
-        </section>
+        <div className="flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+          <button
+            type="button"
+            onClick={() => setAboutOpen((v) => !v)}
+            className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs font-semibold text-slate-300"
+          >
+            Acerca de
+          </button>
+          <span className="text-[11px] text-slate-500">Duel Vault PWA v2</span>
+        </div>
+
+        {aboutOpen && (
+          <section className="cyber-card flex flex-col gap-1.5 text-xs text-slate-300 rounded-xl p-3.5">
+            <p className="font-semibold text-slate-100">Aviso de no afiliación y Licencias</p>
+            <p>
+              Duel Vault es una herramienta genérica independiente para juegos de cartas coleccionables
+              (TCG). No está afiliada, patrocinada ni respaldada por ningún editor oficial. Todas las
+              fotos y audios cargados pertenecen al usuario.
+            </p>
+            <p className="text-slate-400">
+              OCR local impulsado por Tesseract.js y tessdata (Licencia Apache 2.0) + React, Vite,
+              Tailwind CSS e idb (Licencia MIT).
+            </p>
+          </section>
+        )}
       </div>
     </div>
   );

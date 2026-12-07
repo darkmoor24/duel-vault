@@ -1,5 +1,16 @@
 import type React from 'react';
-import { CheckIcon, CloseIcon, CounterCrystalIcon, MinusIcon, PlusIcon, ShuffleIcon } from '../shell/Icons';
+import { useState } from 'react';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  CloseIcon,
+  CounterCrystalIcon,
+  MinusIcon,
+  PlusIcon,
+  ResetIcon,
+  ShuffleIcon,
+  SwordsIcon,
+} from '../shell/Icons';
 import type { DuelAudioSettings, DuelSessionState } from '../core/types';
 import type { DuelAudioEngine } from './audio';
 import {
@@ -40,8 +51,8 @@ export function DuelProfileModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-4 safe-pb">
-        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
+      <div className="cyber-drawer w-full max-w-md border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 pb-7 sm:pb-6 flex flex-col gap-4 safe-pb">
+        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h2 className="font-black text-base text-slate-100">
             Perfil {player === 0 ? 'Jugador 1 (J1)' : 'Jugador 2 (J2)'}
           </h2>
@@ -124,20 +135,21 @@ export function DuelProfileModal({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2 pt-2 mb-1">
           <button
             type="button"
             onClick={() => savePlayerProfile('')}
-            className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-semibold text-slate-300"
+            className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-semibold text-slate-300"
           >
             Usar predeterminado
           </button>
           <button
             type="button"
             onClick={() => savePlayerProfile(nameDraft)}
-            className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black"
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5"
           >
-            Guardar
+            <CheckIcon className="w-4 h-4" />
+            <span>Guardar</span>
           </button>
         </div>
       </div>
@@ -169,8 +181,8 @@ export function DuelCounterModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-sm border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-4 safe-pb">
-        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
+      <div className="cyber-drawer w-full max-w-sm border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 pb-7 sm:pb-6 flex flex-col gap-4 safe-pb">
+        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <CounterCrystalIcon className="w-5 h-5 text-cyan-300" />
             <h2 className="font-black text-base text-slate-100">
@@ -264,16 +276,29 @@ export function DuelLpModal({
   player,
   onClose,
   session,
+  isBattlePhase,
   inputVal,
   setInputVal,
   handleApplyLpAction,
   handleKeyPress,
 }: Omit<SessionProps, 'commitSession'> & {
+  isBattlePhase: boolean;
   inputVal: string;
   setInputVal: (val: string) => void;
-  handleApplyLpAction: (kind: 'damage' | 'heal' | 'halve') => unknown;
+  handleApplyLpAction: (kind: 'damage' | 'heal' | 'halve', overrideAmount?: number) => unknown;
   handleKeyPress: (key: string) => unknown;
 }) {
+  const [cardQueue, setCardQueue] = useState<number[]>([]);
+  const currentAmt = sanitizeAmountInput(inputVal);
+  const queueSum = cardQueue.reduce((acc, n) => acc + n, 0);
+  const totalAmt = Math.min(99999, queueSum + currentAmt);
+
+  const handleAddCardToQueue = () => {
+    if (currentAmt <= 0) return;
+    setCardQueue((prev) => [...prev, currentAmt]);
+    setInputVal('0');
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -283,7 +308,7 @@ export function DuelLpModal({
     >
       <div
         style={{ '--p-color': session.players[player].barColor } as React.CSSProperties}
-        className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-lg max-h-[92dvh] overflow-y-auto border-t sm:border rounded-t-2xl sm:rounded-2xl p-4 safe-pb"
+        className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-lg max-h-[92dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-4 pb-7 sm:pb-6 safe-pb"
       >
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5 mb-3">
           <div className="flex items-center gap-2">
@@ -322,64 +347,99 @@ export function DuelLpModal({
               <div className="text-[11px] text-slate-400 font-semibold">
                 Actual: <span className="tabular-nums text-slate-200">{session.players[player].lp} LP</span>
               </div>
+              {cardQueue.length > 0 && (
+                <div className="flex flex-wrap items-center justify-end gap-1 mt-1">
+                  {cardQueue.map((val, qIdx) => (
+                    <button
+                      key={`${qIdx}-${val}`}
+                      type="button"
+                      onClick={() => setCardQueue((prev) => prev.filter((_, i) => i !== qIdx))}
+                      title="Quitar carta"
+                      className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200 tabular-nums"
+                    >
+                      +{val} ×
+                    </button>
+                  ))}
+                  <span className="text-[11px] font-black text-cyan-200 tabular-nums ml-1">
+                    = {totalAmt}
+                  </span>
+                </div>
+              )}
               <div className="text-3xl sm:text-4xl font-black tabular-nums text-white mt-0.5">
                 {inputVal}
               </div>
             </div>
 
-            {/* Quick Amount Chips */}
-            <div className="grid grid-cols-4 gap-1.5">
+            {/* Quick Amount Chips + Add Card */}
+            <div className="grid grid-cols-5 gap-1.5">
               {['500', '1000', '2000', '4000'].map((preset) => (
                 <button
                   key={preset}
                   type="button"
                   onClick={() => setInputVal(preset)}
-                  className="py-1.5 rounded-lg bg-slate-900/90 border border-cyan-400/25 hover:border-cyan-300/60 text-xs font-bold tabular-nums text-cyan-200"
+                  className="py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs font-bold tabular-nums text-slate-200"
                 >
                   {preset}
                 </button>
               ))}
+              <button
+                type="button"
+                disabled={currentAmt <= 0}
+                onClick={handleAddCardToQueue}
+                title="Sumar daño/salud de otra carta"
+                className="py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/50 hover:bg-amber-500/30 disabled:opacity-35 text-[11px] font-black text-amber-200 flex items-center justify-center gap-0.5"
+              >
+                <PlusIcon className="w-3 h-3" />
+                <span>Carta</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                disabled={sanitizeAmountInput(inputVal) <= 0}
-                onClick={() => handleApplyLpAction('damage')}
+                disabled={!isBattlePhase || totalAmt <= 0}
+                onClick={() => handleApplyLpAction('damage', totalAmt)}
+                title={isBattlePhase ? 'Aplicar daño' : 'El daño solo se aplica en Battle Phase'}
                 className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-black text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/50"
               >
                 <MinusIcon className="w-4 h-4" />
-                <span>Daño</span>
+                <span>Daño{cardQueue.length > 0 ? ` (${totalAmt})` : ''}</span>
               </button>
               <button
                 type="button"
-                disabled={sanitizeAmountInput(inputVal) <= 0}
-                onClick={() => handleApplyLpAction('heal')}
+                disabled={totalAmt <= 0}
+                onClick={() => handleApplyLpAction('heal', totalAmt)}
                 className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/50"
               >
                 <PlusIcon className="w-4 h-4" />
-                <span>Salud</span>
+                <span>Salud{cardQueue.length > 0 ? ` (${totalAmt})` : ''}</span>
               </button>
             </div>
+            {!isBattlePhase && (
+              <p className="text-[11px] text-amber-300/90 text-center font-semibold">
+                Cálculo de daño disponible solo en Battle Phase.
+              </p>
+            )}
 
             <button
               type="button"
               disabled={session.players[player].lp === 0}
               onClick={() => handleApplyLpAction('halve')}
-              className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/45 hover:bg-amber-500/30 disabled:opacity-35 text-amber-200 font-bold text-xs tabular-nums"
+              className="py-2 px-3 rounded-xl bg-amber-500/20 border border-amber-400/45 hover:bg-amber-500/30 disabled:opacity-35 text-amber-200 font-bold text-xs tabular-nums flex items-center justify-center gap-1.5"
             >
-              Mitad (→ {Math.ceil(session.players[player].lp / 2)})
+              <SwordsIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Reducir vida a la mitad (→ {Math.ceil(session.players[player].lp / 2)})</span>
             </button>
           </div>
 
           {/* Right Column: Compact 4x4 Numeric Pad */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5 pb-1">
             {['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', '000'].map((key) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => handleKeyPress(key)}
-                className="h-11 rounded-xl bg-slate-900/90 border border-slate-700/80 hover:border-cyan-400/50 active:scale-95 text-base font-black tabular-nums text-slate-100 transition"
+                className="h-11 rounded-xl bg-zinc-900 border border-zinc-700/80 hover:border-zinc-500 active:scale-95 text-base font-black tabular-nums text-slate-100 transition"
               >
                 {key}
               </button>
@@ -387,16 +447,18 @@ export function DuelLpModal({
             <button
               type="button"
               onClick={() => handleKeyPress('C')}
-              className="h-10 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-black text-rose-300 active:scale-95"
+              className="h-10 rounded-xl bg-zinc-800 border border-zinc-700 text-xs font-black text-rose-300 active:scale-95 flex items-center justify-center gap-1"
             >
-              Limpiar
+              <ResetIcon className="w-3.5 h-3.5" />
+              <span>Limpiar</span>
             </button>
             <button
               type="button"
               onClick={() => handleKeyPress('BACK')}
-              className="col-span-2 h-10 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-black text-slate-200 active:scale-95"
+              className="col-span-2 h-10 rounded-xl bg-zinc-800 border border-zinc-700 text-xs font-black text-slate-200 active:scale-95 flex items-center justify-center gap-1.5"
             >
-              Borrar dígito
+              <ChevronLeftIcon className="w-3.5 h-3.5" />
+              <span>Borrar dígito</span>
             </button>
           </div>
         </div>

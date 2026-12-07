@@ -8,29 +8,31 @@ import {
   applyHeal,
   applyReset,
   computeRemainingSec,
-  endTurn,
   loadDuelAudioFastSync,
   loadDuelSessionFastSync,
   pauseTimer,
   persistDuelAudioFaultTolerant,
   persistDuelSessionFaultTolerant,
+  resetTimer,
   sanitizeAmountInput,
   setPhase,
   setPlayerName,
   startNewDuel,
+  startTimer,
   undoLastAction,
 } from './engine';
 import { DuelAudioEngine } from './audio';
-import { MAX_LP_INPUT, type DuelAudioSettings, type DuelPhase, type DuelSessionState } from '../core/types';
+import { MAX_LP_INPUT, type DuelAudioSettings, type DuelSessionState, type DuelTimerState } from '../core/types';
 import { MenuIcon } from '../shell/Icons';
 import {
+  computeDuelSummary,
   loadRecentNicknames,
   saveRecentNickname,
   type CombatVfxState,
   type CounterSparkState,
   type StartFlowState,
 } from './duelUi';
-import { CoinModal, ConfirmModal, DiceModal } from './DuelSimpleModals';
+import { CoinModal, ConfirmModal, DiceModal, DuelSummaryModal } from './DuelSimpleModals';
 import { DuelToolsDrawer } from './DuelToolsDrawer';
 import { DuelCounterModal, DuelLpModal, DuelProfileModal } from './DuelPlayerModals';
 import { DuelStartModal } from './DuelStartModal';
@@ -42,7 +44,10 @@ export interface DuelPanelProps {
   hasSettingsAlert?: boolean;
 }
 export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelProps) {
-  const [session, setSession] = useState<DuelSessionState>(() => loadDuelSessionFastSync());
+  const [session, setSession] = useState<DuelSessionState>(() => {
+    const loaded = loadDuelSessionFastSync();
+    return { ...applyReset(loaded), history: [] };
+  });
   const [audio, setAudio] = useState<DuelAudioSettings>(() => loadDuelAudioFastSync());
 
   const [displayLp, setDisplayLp] = useState<[number, number]>([
@@ -70,7 +75,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     null,
     null,
   ]);
-  const [duelStartBannerKey, setDuelStartBannerKey] = useState(0);
+  const [initialDrawOpen, setInitialDrawOpen] = useState(false);
 
   // Modals & Drawers
   const [modalPlayer, setModalPlayer] = useState<0 | 1 | null>(null);
@@ -98,8 +103,18 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   const [diceRolling, setDiceRolling] = useState(false);
 
   const [startFlow, setStartFlow] = useState<StartFlowState | null>(null);
+  const [duelActive, setDuelActive] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
 
-  // Round timer & Draw Phase 25s timer
+  // Global per-player timers & Draw Phase 25s timer
+  const [playerTimers, setPlayerTimers] = useState<[DuelTimerState, DuelTimerState]>(() => [
+    { ...session.timer, running: false, anchorMs: null, accumulatedMs: 0 },
+    { ...session.timer, running: false, anchorMs: null, accumulatedMs: 0 },
+  ]);
+  const [playerTimersRemaining, setPlayerTimersRemaining] = useState<[number, number]>(() => [
+    session.timer.durationSec,
+    session.timer.durationSec,
+  ]);
   const [timerRemainingSec, setTimerRemainingSec] = useState<number>(() =>
     computeRemainingSec(session.timer),
   );
@@ -254,40 +269,47 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     }, 1300);
   }, []);
 
-  // Round timer loop
+  // Per-player global timer sync (only active player ticks while duelActive && timer.enabled && timer.running)
   useEffect(() => {
     if (!session.timer.enabled) {
+      setPlayerTimersRemaining([session.timer.durationSec, session.timer.durationSec]);
       setTimerRemainingSec(session.timer.durationSec);
       timerEndedBeepRef.current = false;
       return;
     }
     const syncClock = () => {
-      const rem = computeRemainingSec(session.timer);
-      setTimerRemainingSec(rem);
-      if (rem === 0 && session.timer.running && !timerEndedBeepRef.current) {
+      const activeIdx = session.turn.activePlayer;
+      const r0 = computeRemainingSec(playerTimers[0]);
+      const r1 = computeRemainingSec(playerTimers[1]);
+      setPlayerTimersRemaining([r0, r1]);
+      setTimerRemainingSec(activeIdx === 0 ? r0 : r1);
+      const activeRem = activeIdx === 0 ? r0 : r1;
+      if (activeRem === 0 && session.timer.enabled && session.timer.running && duelActive && !timerEndedBeepRef.current) {
         timerEndedBeepRef.current = true;
         audioEngineRef.current?.playTimerEnd(audioRef.current.muted);
+        setPlayerTimers((prev) => [pauseTimer(prev[0]), pauseTimer(prev[1])]);
         commitSession({ ...session, timer: pauseTimer(session.timer) });
       }
-      if (rem > 0) {
+      if (activeRem > 0) {
         timerEndedBeepRef.current = false;
       }
     };
     syncClock();
-    if (!session.timer.running) return;
+    if (!duelActive || !session.timer.enabled || !session.timer.running) return;
     const id = window.setInterval(syncClock, 250);
     return () => window.clearInterval(id);
-  }, [session, commitSession]);
+  }, [duelActive, session, playerTimers, commitSession]);
 
   // Draw Phase 25s reminder -> auto SP
   const restartDrawPhaseClock = useCallback(() => {
     dpDeadlineRef.current = Date.now() + DRAW_PHASE_SECONDS * 1000;
     dpAutoFiredRef.current = false;
     setDpRemainingSec(DRAW_PHASE_SECONDS);
+    audioEngineRef.current?.playPhaseAlert(audioRef.current.muted);
   }, []);
 
   useEffect(() => {
-    if (session.turn.phase !== 'DP') {
+    if (!duelActive || session.turn.phase !== 'DP') {
       dpDeadlineRef.current = null;
       dpAutoFiredRef.current = false;
       setDpRemainingSec(0);
@@ -305,10 +327,12 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       setDpRemainingSec(secLeft);
       if (msLeft <= 0 && !dpAutoFiredRef.current) {
         dpAutoFiredRef.current = true;
-        audioEngineRef.current?.playDrawReminderDone(audioRef.current.muted);
+        audioEngineRef.current?.playPhaseAlert(audioRef.current.muted);
+        setInitialDrawOpen(false);
         setSession((curr) => {
           if (curr.turn.phase !== 'DP') return curr;
-          const next = setPhase(curr, 'SP');
+          const nextPhase = curr.turn.number === 1 ? 'MP1' : 'SP';
+          const next = setPhase(curr, nextPhase);
           persistDuelSessionFaultTolerant(next);
           return next;
         });
@@ -318,7 +342,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     tickDp();
     const id = window.setInterval(tickDp, 250);
     return () => window.clearInterval(id);
-  }, [session.turn.number, session.turn.activePlayer, session.turn.phase]);
+  }, [duelActive, session.turn.number, session.turn.activePlayer, session.turn.phase]);
 
   // LP Keypad Handlers
   const openLpModal = (idx: 0 | 1) => {
@@ -344,10 +368,11 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     });
   };
 
-  const handleApplyLpAction = (kind: 'damage' | 'heal' | 'halve') => {
+  const handleApplyLpAction = (kind: 'damage' | 'heal' | 'halve', overrideAmount?: number) => {
     if (modalPlayer === null) return;
+    if (kind === 'damage' && session.turn.phase !== 'BP') return;
     const idx = modalPlayer;
-    const amount = sanitizeAmountInput(inputVal);
+    const amount = overrideAmount !== undefined ? Math.min(MAX_LP_INPUT, Math.max(0, Math.trunc(overrideAmount))) : sanitizeAmountInput(inputVal);
     if (kind !== 'halve' && amount <= 0) return;
 
     cancelPlayerVisuals(idx);
@@ -411,31 +436,24 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     }, 680);
   };
 
-  // Turn & Phase Handlers
-  const handleSelectPhase = (p: DuelPhase) => {
-    void audioEngineRef.current?.ensureResumed();
-    audioEngineRef.current?.playPhaseTick(audio.muted);
-    if (p === 'DP') {
-      restartDrawPhaseClock();
-    }
-    commitSession(setPhase(session, p));
-  };
-
+  // Turn & Phase Handlers (Single Cyclic Button — global player clocks do NOT reset on phase/turn)
   const handleAdvancePhase = () => {
+    if (!duelActive) return;
     void audioEngineRef.current?.ensureResumed();
     audioEngineRef.current?.playPhaseTick(audio.muted);
     const next = advancePhase(session);
+    if (next.turn.activePlayer !== session.turn.activePlayer && next.timer.enabled && next.timer.running) {
+      const nextActive = next.turn.activePlayer;
+      setPlayerTimers((prev) =>
+        nextActive === 0
+          ? [startTimer(prev[0]), pauseTimer(prev[1])]
+          : [pauseTimer(prev[0]), startTimer(prev[1])],
+      );
+    }
     if (next.turn.phase === 'DP') {
       restartDrawPhaseClock();
     }
     commitSession(next);
-  };
-
-  const handleEndTurn = () => {
-    void audioEngineRef.current?.ensureResumed();
-    audioEngineRef.current?.playPhaseTick(audio.muted);
-    restartDrawPhaseClock();
-    commitSession(endTurn(session));
   };
 
   // Undo & Reset with Confirmation
@@ -466,10 +484,15 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     cancelPlayerVisuals(0);
     cancelPlayerVisuals(1);
     const next = applyReset(session);
+    setPlayerTimers([
+      resetTimer(next.timer, next.timer.durationSec),
+      resetTimer(next.timer, next.timer.durationSec),
+    ]);
     restartDrawPhaseClock();
     commitSession(next);
     animateLp(0, 8000, 360);
     animateLp(1, 8000, 360);
+    setDuelActive(false);
     setConfirmAction(null);
   };
 
@@ -510,14 +533,27 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   const finalizeStartDuel = (starter: 0 | 1) => {
     cancelPlayerVisuals(0);
     cancelPlayerVisuals(1);
-    const next = startNewDuel(session, starter);
+    let next = startNewDuel(session, starter);
+    const baseTimer = resetTimer(next.timer, next.timer.durationSec);
+    if (next.timer.enabled) {
+      const runningTimer = startTimer({ ...baseTimer, enabled: true });
+      next = { ...next, timer: runningTimer };
+      setPlayerTimers(
+        starter === 0
+          ? [runningTimer, { ...baseTimer, enabled: true }]
+          : [{ ...baseTimer, enabled: true }, runningTimer],
+      );
+    } else {
+      setPlayerTimers([baseTimer, baseTimer]);
+    }
     restartDrawPhaseClock();
     commitSession(next);
     animateLp(0, 8000, 320);
     animateLp(1, 8000, 320);
     setStartFlow(null);
+    setDuelActive(true);
+    setInitialDrawOpen(true);
     audioEngineRef.current?.playDuelStartSound(audio.muted);
-    setDuelStartBannerKey(Date.now());
   };
 
   // Standalone Coin & Die
@@ -540,7 +576,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     setDiceRollKey(nextKey);
     setDiceRolling(true);
     audioEngineRef.current?.playDiceRollSound(audio.muted);
-    window.setTimeout(() => setDiceRolling(false), 850);
+    window.setTimeout(() => setDiceRolling(false), 1450);
   };
 
   // Profile Modal Handlers
@@ -591,6 +627,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     <PlayerStage
       idx={idx}
       session={session}
+      duelActive={duelActive}
       lpValue={displayLp[idx]}
       isLandscapeLayout={isLandscapeLayout}
       isShortViewport={isShortViewport}
@@ -617,11 +654,11 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         aria-label="Abrir menú"
         className="cyber-ring-btn absolute top-2.5 left-2.5 z-30"
       >
-        <span className="w-9 h-9 text-cyan-200">
+        <span className="w-9 h-9 text-slate-200">
           <MenuIcon className="w-5 h-5" />
         </span>
         {hasSettingsAlert && (
-          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-[#060e24]" />
+          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-[#090b10]" />
         )}
       </button>
 
@@ -635,11 +672,11 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
 
         <DuelPhaseBar
           session={session}
+          duelActive={duelActive}
           isLandscapeLayout={isLandscapeLayout}
           dpRemainingSec={dpRemainingSec}
-          onSelectPhase={handleSelectPhase}
+          playerTimersRemaining={playerTimersRemaining}
           onAdvancePhase={handleAdvancePhase}
-          onEndTurn={handleEndTurn}
         />
 
         {renderPlayerStage(orderedPlayers[1])}
@@ -649,10 +686,14 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         session={session}
         audio={audio}
         commitAudio={commitAudio}
-        isLandscapeLayout={isLandscapeLayout}
-        flipTopPlayer={flipTopPlayer}
-        timerRemainingSec={timerRemainingSec}
-        onStartDuel={openStartDuelFlow}
+        duelActive={duelActive}
+        onStartOrFinishDuel={() => {
+          if (duelActive) {
+            setSummaryOpen(true);
+          } else {
+            openStartDuelFlow();
+          }
+        }}
         onCoin={() => {
           setCoinModalOpen(true);
           triggerStandaloneCoin();
@@ -663,24 +704,36 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         }}
         onUndo={() => setConfirmAction('undo')}
         onReset={() => setConfirmAction('reset')}
-        onToggleFlip={() => setFlipTopPlayer((f) => !f)}
         onOpenTools={() => setToolsOpen(true)}
       />
 
-      {/* Animated Non-Blocking Duel Start Banner Sweep */}
-      {duelStartBannerKey > 0 && (
-        <div
-          key={duelStartBannerKey}
-          onAnimationEnd={() => setDuelStartBannerKey(0)}
-          className="pointer-events-none fixed inset-x-4 top-1/2 -translate-y-1/2 z-50 flex justify-center"
-        >
-          <div className="cyber-drawer border border-amber-400/70 rounded-2xl px-6 py-4 text-center shadow-[0_0_40px_rgba(245,158,11,0.45)] animate-duel-start-sweep max-w-md w-full">
+      {/* Initial Draw Phase Modal (Stays open until 25s expires or user advances to T1 Main Phase 1) */}
+      {initialDrawOpen && duelActive && session.turn.number === 1 && session.turn.phase === 'DP' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="cyber-drawer border border-amber-400/60 rounded-2xl p-6 text-center shadow-[0_0_40px_rgba(245,158,11,0.35)] max-w-sm w-full flex flex-col items-center gap-4">
             <p className="text-[11px] font-black tracking-[0.25em] uppercase text-amber-300">
-              INICIO DE DUELO
+              Draw Phase Inicial
             </p>
-            <p className="text-sm sm:text-base font-bold text-white mt-1">
-              Inicia {session.turn.activePlayer === 0 ? session.players[0].name || 'J1' : session.players[1].name || 'J2'} · Roben mano inicial
+            <p className="text-sm sm:text-base font-bold text-white">
+              Inicia {session.turn.activePlayer === 0 ? session.players[0].name || 'J1' : session.players[1].name || 'J2'} · Ambos jugadores roban mano inicial
             </p>
+            <div className="w-20 h-20 rounded-full border-2 border-amber-400/70 bg-zinc-950 flex items-center justify-center">
+              <span className="text-2xl font-black tabular-nums text-amber-300">
+                {dpRemainingSec}s
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void audioEngineRef.current?.ensureResumed();
+                audioEngineRef.current?.playPhaseTick(audio.muted);
+                setInitialDrawOpen(false);
+                commitSession(setPhase(session, 'MP1'));
+              }}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black tracking-wide transition"
+            >
+              Pasar a Turno 1 · Main Phase 1
+            </button>
           </div>
         </div>
       )}
@@ -690,6 +743,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           player={modalPlayer}
           onClose={() => setModalPlayer(null)}
           session={session}
+          isBattlePhase={session.turn.phase === 'BP'}
           inputVal={inputVal}
           setInputVal={setInputVal}
           handleApplyLpAction={handleApplyLpAction}
@@ -760,12 +814,43 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         />
       )}
 
+      {summaryOpen && (
+        <DuelSummaryModal
+          summary={computeDuelSummary(session)}
+          names={[session.players[0].name || 'J1', session.players[1].name || 'J2']}
+          onClose={() => {
+            setSummaryOpen(false);
+            executeReset();
+          }}
+        />
+      )}
+
       {toolsOpen && (
         <DuelToolsDrawer
           onClose={() => setToolsOpen(false)}
           session={session}
-          commitSession={commitSession}
+          commitSession={(next) => {
+            commitSession(next);
+            if (next.timer.durationSec !== session.timer.durationSec || (!next.timer.running && !next.timer.enabled)) {
+              const base = resetTimer(next.timer, next.timer.durationSec);
+              setPlayerTimers([base, base]);
+            } else if (next.timer.running !== session.timer.running) {
+              const act = next.turn.activePlayer;
+              setPlayerTimers((prev) => [
+                act === 0 && next.timer.running ? startTimer(prev[0]) : pauseTimer(prev[0]),
+                act === 1 && next.timer.running ? startTimer(prev[1]) : pauseTimer(prev[1]),
+              ]);
+            }
+          }}
           timerRemainingSec={timerRemainingSec}
+          onResetTimers={() => {
+            const base = resetTimer(session.timer, session.timer.durationSec);
+            setPlayerTimers([base, base]);
+            commitSession({ ...session, timer: base });
+          }}
+          flipTopPlayer={flipTopPlayer}
+          onToggleFlip={setFlipTopPlayer}
+          isLandscapeLayout={isLandscapeLayout}
           audio={audio}
           commitAudio={commitAudio}
           customAudioName={customAudioName}

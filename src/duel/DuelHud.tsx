@@ -2,118 +2,116 @@ import {
   ChevronRightIcon,
   CoinIcon,
   DiceIcon,
-  FlipOrientationIcon,
   ResetIcon,
   SoundOffIcon,
   SoundOnIcon,
   SwordsIcon,
+  TimerIcon,
   ToolsSlidersIcon,
   UndoIcon,
 } from '../shell/Icons';
-import type { DuelAudioSettings, DuelPhase, DuelSessionState } from '../core/types';
-import { DUEL_PHASES } from './engine';
-import { formatTimerClock } from './duelUi';
+import type { DuelAudioSettings, DuelSessionState } from '../core/types';
+import { PHASE_FULL_LABELS, formatTimerClock } from './duelUi';
 
 export function DuelPhaseBar({
   session,
+  duelActive,
   isLandscapeLayout,
   dpRemainingSec,
-  onSelectPhase,
+  playerTimersRemaining,
   onAdvancePhase,
-  onEndTurn,
 }: {
   session: DuelSessionState;
+  duelActive: boolean;
   isLandscapeLayout: boolean;
   dpRemainingSec: number;
-  onSelectPhase: (phase: DuelPhase) => unknown;
+  playerTimersRemaining: [number, number];
   onAdvancePhase: () => unknown;
-  onEndTurn: () => unknown;
 }) {
   const isDp = session.turn.phase === 'DP';
-  const activeColor = session.players[session.turn.activePlayer].barColor;
+  const fullPhase = PHASE_FULL_LABELS[session.turn.phase];
+
   return (
     <div
       className={`relative z-20 shrink-0 flex items-center justify-center ${
         isLandscapeLayout
-          ? 'w-20 md:w-24 flex-col py-2 px-1 bg-slate-950/85 border-x border-cyan-400/20'
-          : 'h-12 w-full flex-row px-2 bg-slate-950/85 border-y border-cyan-400/20'
+          ? 'w-28 md:w-32 flex-col py-3 px-2 bg-zinc-950/90 border-x border-zinc-800'
+          : 'min-h-14 w-full flex-row px-3 py-1.5 bg-zinc-950/90 border-y border-zinc-800'
       }`}
     >
       {/* Decorative beam */}
       <div
         className={`pointer-events-none absolute ${
-          isLandscapeLayout ? 'inset-y-0 left-1/2 -translate-x-1/2 cyber-beam-v' : 'inset-x-0 top-1/2 -translate-y-1/2 cyber-beam-h'
+          isLandscapeLayout
+            ? 'inset-y-0 left-1/2 -translate-x-1/2 cyber-beam-v'
+            : 'inset-x-0 top-1/2 -translate-y-1/2 cyber-beam-h'
         }`}
       />
 
       <div
-        className={`relative z-10 flex items-center gap-1.5 ${
-          isLandscapeLayout ? 'flex-col' : 'flex-row w-full justify-between'
+        className={`relative z-10 flex items-center gap-2 ${
+          isLandscapeLayout ? 'flex-col justify-center text-center' : 'flex-row w-full justify-between'
         }`}
       >
-        {/* Informational Gold Turn Medallion */}
-        <div
-          className="cyber-medallion rounded-full px-2.5 py-1 flex items-center gap-1.5 text-slate-950 font-black text-[11px] tracking-tight shrink-0"
-          title="Turno y jugador activo"
-        >
-          <span
-            className="w-2.5 h-2.5 rounded-full border border-slate-950/50 shrink-0"
-            style={{ backgroundColor: activeColor }}
-          />
-          <span>T{session.turn.number}</span>
-          <span className="opacity-80">{session.turn.activePlayer === 0 ? 'J1' : 'J2'}</span>
-          {isDp && (
-            <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-slate-950/85 text-amber-300 text-[10px] tabular-nums">
-              {dpRemainingSec}s
+        {/* Larger Clean Turn & Phase Circle (NO inner player color) + Optional Global Player Clocks */}
+        <div className={`flex items-center gap-2.5 ${isLandscapeLayout ? 'flex-col' : 'flex-row min-w-0'}`}>
+          <div
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-zinc-500/75 bg-zinc-950/95 shadow-[0_0_16px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center leading-tight shrink-0"
+            title={`Turno ${session.turn.number} · ${fullPhase}`}
+          >
+            <span className="text-xs sm:text-sm font-black text-white tabular-nums">
+              T{session.turn.number}
             </span>
-          )}
+            <span className="text-[9px] font-bold text-zinc-300 text-center px-1 leading-none">
+              {session.turn.activePlayer === 0 ? 'J1' : 'J2'}
+            </span>
+          </div>
+
+          <div
+            className={`flex flex-col px-2.5 py-1 rounded-lg bg-zinc-950/95 border border-zinc-800/80 ${
+              isLandscapeLayout ? 'items-center' : 'items-start min-w-0'
+            }`}
+          >
+            <span className="text-xs sm:text-sm font-black tracking-wide text-slate-100 truncate">
+              {duelActive ? fullPhase : 'Listo para duelo'}
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {duelActive && isDp && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-black tabular-nums">
+                  {dpRemainingSec}s
+                </span>
+              )}
+              {session.timer.enabled && (
+                <span
+                  className="px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200 text-[10px] font-black tabular-nums flex items-center gap-1.5"
+                  title="Tiempo global por jugador"
+                >
+                  <TimerIcon className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span className={session.turn.activePlayer === 0 && duelActive ? 'text-amber-300' : 'text-zinc-400'}>
+                    J1 {formatTimerClock(playerTimersRemaining[0])}
+                  </span>
+                  <span className="text-zinc-600">·</span>
+                  <span className={session.turn.activePlayer === 1 && duelActive ? 'text-amber-300' : 'text-zinc-400'}>
+                    J2 {formatTimerClock(playerTimersRemaining[1])}
+                  </span>
+                </span>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Phase Selector Strip */}
-        <div
-          className={`flex items-center gap-1 overflow-x-auto no-scrollbar ${
-            isLandscapeLayout ? 'flex-col' : 'flex-row'
-          }`}
+        {/* Single Cyclic Phase Button */}
+        <button
+          type="button"
+          disabled={!duelActive}
+          onClick={onAdvancePhase}
+          aria-label="Siguiente fase"
+          title="Siguiente fase"
+          className="px-3.5 py-2 rounded-full bg-zinc-900 border border-zinc-600 hover:bg-zinc-800 disabled:opacity-35 text-slate-100 text-xs font-black tracking-wide flex items-center gap-1.5 shrink-0 active:scale-95 transition"
         >
-          {DUEL_PHASES.map((phase) => {
-            const current = session.turn.phase === phase;
-            return (
-              <button
-                key={phase}
-                type="button"
-                onClick={() => onSelectPhase(phase)}
-                className={`px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-black tracking-wide transition-all shrink-0 ${
-                  current
-                    ? 'bg-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.65)]'
-                    : 'bg-slate-900/90 text-slate-400 border border-slate-800 hover:text-cyan-200'
-                }`}
-              >
-                {phase}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Next Phase / End Turn Actions */}
-        <div className={`flex items-center gap-1 shrink-0 ${isLandscapeLayout ? 'flex-col' : 'flex-row'}`}>
-          <button
-            type="button"
-            onClick={onAdvancePhase}
-            aria-label="Siguiente fase"
-            title="Siguiente fase"
-            className="px-2 py-1 rounded-lg bg-slate-900 border border-cyan-400/35 text-cyan-200 hover:bg-cyan-500/20 text-[10px] font-bold flex items-center gap-0.5"
-          >
-            <span className="hidden sm:inline">Fase</span>
-            <ChevronRightIcon className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onEndTurn}
-            className="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/45 text-amber-200 hover:bg-amber-500/30 text-[10px] font-black tracking-wide"
-          >
-            Fin
-          </button>
-        </div>
+          <span>Siguiente fase</span>
+          <ChevronRightIcon className="w-4 h-4 text-amber-300" />
+        </button>
       </div>
     </div>
   );
@@ -123,54 +121,52 @@ export function DuelDock({
   session,
   audio,
   commitAudio,
-  isLandscapeLayout,
-  flipTopPlayer,
-  timerRemainingSec,
-  onStartDuel,
+  duelActive,
+  onStartOrFinishDuel,
   onCoin,
   onDice,
   onUndo,
   onReset,
-  onToggleFlip,
   onOpenTools,
 }: {
   session: DuelSessionState;
   audio: DuelAudioSettings;
   commitAudio: (next: DuelAudioSettings) => void;
-  isLandscapeLayout: boolean;
-  flipTopPlayer: boolean;
-  timerRemainingSec: number;
-  onStartDuel: () => unknown;
+  duelActive: boolean;
+  onStartOrFinishDuel: () => unknown;
   onCoin: () => unknown;
   onDice: () => unknown;
   onUndo: () => unknown;
   onReset: () => unknown;
-  onToggleFlip: () => unknown;
   onOpenTools: () => unknown;
 }) {
   return (
     <footer className="shrink-0 z-20 px-2 py-1.5">
-      <div className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2 py-1.5 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
-        {/* Iniciar Duelo */}
+      <div className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        {/* Iniciar Duelo -> Finalizar duelo */}
         <button
           type="button"
-          onClick={onStartDuel}
-          className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500/25 to-amber-500/25 border border-cyan-400/45 hover:border-amber-300/70 text-cyan-100 text-xs font-black flex items-center gap-1.5 shrink-0 transition"
+          onClick={onStartOrFinishDuel}
+          className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 shrink-0 transition ${
+            duelActive
+              ? 'bg-rose-500/20 border-rose-400/50 hover:border-rose-300 text-rose-100'
+              : 'bg-amber-500/20 border-amber-400/50 hover:border-amber-300 text-amber-100'
+          }`}
         >
-          <SwordsIcon className="w-4 h-4 text-amber-300" />
-          <span>Iniciar</span>
+          <SwordsIcon className={`w-4 h-4 ${duelActive ? 'text-rose-300' : 'text-amber-300'}`} />
+          <span>{duelActive ? 'Finalizar duelo' : 'Iniciar'}</span>
         </button>
 
-        {/* Moneda 3D & Dado 3D */}
+        {/* Lanzar moneda & Lanzar dado */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onCoin}
             aria-label="Lanzar moneda"
-            title="Moneda"
+            title="Lanzar moneda"
             className="cyber-ring-btn-sm"
           >
-            <span className="w-9 h-9 rounded-full bg-slate-950/90 flex items-center justify-center text-amber-300">
+            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-amber-300">
               <CoinIcon className="w-4 h-4" />
             </span>
           </button>
@@ -179,59 +175,46 @@ export function DuelDock({
             type="button"
             onClick={onDice}
             aria-label="Lanzar dado"
-            title="Dado"
+            title="Lanzar dado"
             className="cyber-ring-btn-sm"
           >
-            <span className="w-9 h-9 rounded-full bg-slate-950/90 flex items-center justify-center text-cyan-300">
+            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-slate-200">
               <DiceIcon className="w-4 h-4" />
             </span>
           </button>
         </div>
 
-        {/* Undo & Reset (Confirmations) */}
+        {/* Undo & Reset */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            disabled={session.history.length === 0}
+            disabled={!duelActive || session.history.length === 0}
             onClick={() => onUndo()}
             aria-label="Deshacer"
             title="Deshacer"
             className="cyber-ring-btn-sm disabled:opacity-35"
           >
-            <span className="w-9 h-9 rounded-full bg-slate-950/90 flex items-center justify-center text-slate-200">
+            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-slate-200">
               <UndoIcon className="w-4 h-4" />
             </span>
           </button>
 
           <button
             type="button"
+            disabled={!duelActive}
             onClick={() => onReset()}
             aria-label="Reiniciar LP"
             title="Reiniciar"
-            className="cyber-ring-btn-sm"
+            className="cyber-ring-btn-sm disabled:opacity-35"
           >
-            <span className="w-9 h-9 rounded-full bg-slate-950/90 flex items-center justify-center text-rose-300">
+            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-rose-300">
               <ResetIcon className="w-4 h-4" />
             </span>
           </button>
         </div>
 
-        {/* Mute + Portrait Flip + Optional Round Timer Badge / Tools */}
+        {/* Mute + Opciones de Duelo */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {!isLandscapeLayout && (
-            <button
-              type="button"
-              onClick={() => onToggleFlip()}
-              aria-label="Voltear panel superior"
-              title="Voltear J2"
-              className={`cyber-ring-btn-sm ${flipTopPlayer ? 'cyber-ring-active' : ''}`}
-            >
-              <span className="w-9 h-9 rounded-full bg-slate-950/90 flex items-center justify-center text-cyan-200">
-                <FlipOrientationIcon className="w-4 h-4" />
-              </span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => commitAudio({ ...audio, muted: !audio.muted })}
@@ -240,7 +223,7 @@ export function DuelDock({
             className="cyber-ring-btn-sm"
           >
             <span
-              className={`w-9 h-9 rounded-full bg-slate-950/90 flex items-center justify-center ${
+              className={`w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center ${
                 audio.muted ? 'text-rose-400' : 'text-emerald-300'
               }`}
             >
@@ -251,20 +234,12 @@ export function DuelDock({
           <button
             type="button"
             onClick={() => onOpenTools()}
-            aria-label="Herramientas de duelo"
-            title="Herramientas y temporizador"
-            className={`px-2.5 h-9 rounded-full border flex items-center gap-1.5 text-xs font-bold transition ${
-              session.timer.enabled
-                ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                : 'bg-slate-950/90 border-cyan-400/30 text-cyan-200 hover:border-cyan-300/60'
-            }`}
+            aria-label="Opciones de duelo"
+            title="Opciones de duelo"
+            className="px-3 h-9 rounded-full border bg-zinc-950/90 border-zinc-700 hover:border-zinc-500 text-slate-200 flex items-center gap-1.5 text-xs font-bold transition"
           >
-            <ToolsSlidersIcon className="w-4 h-4 shrink-0" />
-            {session.timer.enabled && (
-              <span className="tabular-nums text-[11px] font-black">
-                {formatTimerClock(timerRemainingSec)}
-              </span>
-            )}
+            <ToolsSlidersIcon className="w-4 h-4 shrink-0 text-amber-300" />
+            <span className="hidden sm:inline">Opciones</span>
           </button>
         </div>
       </div>

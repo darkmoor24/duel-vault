@@ -1,4 +1,5 @@
 import React from 'react';
+import type { DuelPhase, DuelSessionState } from '../core/types';
 
 export interface CombatVfxState {
   key: number;
@@ -128,4 +129,47 @@ export interface StartFlowState {
   winner: 0 | 1;
   flipKey: number;
   flipping: boolean;
+}
+
+export const PHASE_FULL_LABELS: Record<DuelPhase, string> = {
+  DP: 'Draw Phase',
+  SP: 'Standby Phase',
+  MP1: 'Main Phase 1',
+  BP: 'Battle Phase',
+  MP2: 'Main Phase 2',
+  EP: 'End Phase',
+};
+
+export const CUBE_FACE_ROTATIONS: Record<number, string> = {
+  1: 'rotateX(0deg) rotateY(0deg)',
+  2: 'rotateX(0deg) rotateY(-90deg)',
+  3: 'rotateX(0deg) rotateY(180deg)',
+  4: 'rotateX(0deg) rotateY(90deg)',
+  5: 'rotateX(-90deg) rotateY(0deg)',
+  6: 'rotateX(90deg) rotateY(0deg)',
+};
+
+export interface DuelSummaryStats {
+  turns: number;
+  damageTaken: [number, number];
+  healingDone: [number, number];
+  lp: [number, number];
+}
+
+export function computeDuelSummary(session: DuelSessionState): DuelSummaryStats {
+  const damageTaken: [number, number] = [0, 0];
+  const healingDone: [number, number] = [0, 0];
+  for (const item of session.history) {
+    if (item.player === 'both') continue;
+    const p = item.player;
+    const diff = item.after[p] - item.before[p];
+    if (diff < 0) damageTaken[p] += Math.abs(diff);
+    else if (diff > 0) healingDone[p] += diff;
+  }
+  return {
+    turns: session.turn.number,
+    damageTaken,
+    healingDone,
+    lp: [session.players[0].lp, session.players[1].lp],
+  };
 }
