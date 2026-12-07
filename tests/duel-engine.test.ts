@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDuelSession } from '../src/core/db';
 import {
+  DRAW_PHASE_SECONDS,
+  adjustPlayerCounter,
   advancePhase,
   applyDamage,
   applyHalve,
@@ -8,8 +10,12 @@ import {
   applyReset,
   computeRemainingSec,
   pauseTimer,
+  resetPlayerCounter,
   resetTimer,
   sanitizeAmountInput,
+  setPlayerCounterLabel,
+  setPlayerName,
+  startNewDuel,
   startTimer,
   undoLastAction,
 } from '../src/duel/engine';
@@ -101,5 +107,43 @@ describe('duel-panel engine', () => {
 
     timer = resetTimer(timer, 300);
     expect(computeRemainingSec(timer, 1_200_000)).toBe(300);
+  });
+
+  it('supports nicknames, generic clamped player counters, and startNewDuel with 25s Draw Phase', () => {
+    expect(DRAW_PHASE_SECONDS).toBe(25);
+    let s = defaultDuelSession();
+
+    s = setPlayerName(s, 0, '  Kaelen  ');
+    s = setPlayerName(s, 1, '');
+    expect(s.players[0].name).toBe('Kaelen');
+    expect(s.players[1].name).toBeUndefined();
+
+    // Counter works regardless of active turn and clamps cleanly between 0 and 99
+    s = adjustPlayerCounter(s, 1, 3);
+    s = adjustPlayerCounter(s, 1, -1);
+    expect(s.players[1].counter).toBe(2);
+    s = adjustPlayerCounter(s, 1, -10);
+    expect(s.players[1].counter).toBe(0);
+    s = adjustPlayerCounter(s, 0, 150);
+    expect(s.players[0].counter).toBe(99);
+    s = setPlayerCounterLabel(s, 0, '  Hechizo  ');
+    expect(s.players[0].counterLabel).toBe('Hechizo');
+
+    // Damage then reset preserves names/labels/colors while clearing LP to 8000 and counters to 0
+    s = applyDamage(s, 0, 1500);
+    s = applyReset(s);
+    expect(s.players[0].lp).toBe(8000);
+    expect(s.players[0].counter).toBe(0);
+    expect(s.players[0].name).toBe('Kaelen');
+    expect(s.players[0].counterLabel).toBe('Hechizo');
+
+    // startNewDuel chooses starter on Turn 1 DP and clears counters
+    s = adjustPlayerCounter(s, 1, 4);
+    s = resetPlayerCounter(s, 1);
+    expect(s.players[1].counter).toBe(0);
+    s = adjustPlayerCounter(s, 0, 5);
+    s = startNewDuel(s, 1);
+    expect(s.players[0].counter).toBe(0);
+    expect(s.turn).toEqual({ number: 1, activePlayer: 1, phase: 'DP' });
   });
 });

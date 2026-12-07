@@ -8,6 +8,7 @@ export type WakeLockStatus = 'idle' | 'active' | 'unsupported' | 'denied';
 export function usePwaShell(defaultTab: ShellTab = 'duel') {
   const [activeTab, setActiveTabState] = useState<ShellTab>(defaultTab);
   const [settingsOpen, setSettingsOpenState] = useState(false);
+  const [drawerOpen, setDrawerOpenState] = useState(false);
   const [wakeLockStatus, setWakeLockStatus] = useState<WakeLockStatus>('idle');
   const [wakeLockDesired, setWakeLockDesired] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -47,8 +48,17 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   const navigateTab = useCallback(
     (tab: ShellTab) => {
-      if (tab === activeTab) return;
-      if (tab !== 'duel') {
+      const st = window.history.state as { modal?: string | null } | null;
+      setDrawerOpenState(false);
+      if (tab === activeTab) {
+        if (st?.modal === 'drawer') {
+          window.history.replaceState({ tab, modal: null }, '');
+        }
+        return;
+      }
+      if (st?.modal === 'drawer') {
+        window.history.replaceState({ tab, modal: null }, '');
+      } else if (tab !== 'duel') {
         window.history.pushState({ tab, modal: null }, '');
       }
       setActiveTabState(tab);
@@ -56,8 +66,30 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
     [activeTab],
   );
 
+  const openDrawer = useCallback(() => {
+    const st = window.history.state as { modal?: string | null } | null;
+    if (st?.modal !== 'drawer') {
+      window.history.pushState({ tab: activeTab, modal: 'drawer' }, '');
+    }
+    setDrawerOpenState(true);
+  }, [activeTab]);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerOpenState(false);
+    const st = window.history.state as { modal?: string | null } | null;
+    if (st?.modal === 'drawer') {
+      window.history.back();
+    }
+  }, []);
+
   const openSettings = useCallback(() => {
-    window.history.pushState({ tab: activeTab, modal: 'settings' }, '');
+    setDrawerOpenState(false);
+    const st = window.history.state as { modal?: string | null } | null;
+    if (st?.modal === 'drawer') {
+      window.history.replaceState({ tab: activeTab, modal: 'settings' }, '');
+    } else {
+      window.history.pushState({ tab: activeTab, modal: 'settings' }, '');
+    }
     setSettingsOpenState(true);
   }, [activeTab]);
 
@@ -76,6 +108,10 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
         setSettingsOpenState(false);
         return;
       }
+      if (drawerOpen) {
+        setDrawerOpenState(false);
+        return;
+      }
       if (st?.tab) {
         setActiveTabState(st.tab);
       } else {
@@ -84,7 +120,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [settingsOpen]);
+  }, [settingsOpen, drawerOpen]);
 
   const acquireWakeLock = useCallback(async () => {
     if (!('wakeLock' in navigator)) {
@@ -133,6 +169,9 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
   return {
     activeTab,
     navigateTab,
+    drawerOpen,
+    openDrawer,
+    closeDrawer,
     settingsOpen,
     openSettings,
     closeSettings,

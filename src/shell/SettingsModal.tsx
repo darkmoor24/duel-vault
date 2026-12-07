@@ -7,12 +7,14 @@ import {
 } from '../core/db';
 import { activateLicense, getStoredLicense } from '../core/licensing';
 import type { LicenseState, MetaState } from '../core/types';
+import { CloseIcon } from './Icons';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   onOpenSpikeLab?: () => void;
   onDataRestored?: () => void;
+  onLicenseChanged?: () => void;
 }
 
 export async function shareOrDownloadBlob(
@@ -45,7 +47,13 @@ export async function shareOrDownloadBlob(
   return 'downloaded';
 }
 
-export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }: SettingsModalProps) {
+export function SettingsModal({
+  open,
+  onClose,
+  onOpenSpikeLab,
+  onDataRestored,
+  onLicenseChanged,
+}: SettingsModalProps) {
   const [meta, setMeta] = useState<MetaState>({ changesSinceBackup: 0 });
   const [includeMedia, setIncludeMedia] = useState(true);
   const [prepared, setPrepared] = useState<PreparedBackup | null>(null);
@@ -128,45 +136,52 @@ export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }:
       setLicense(res.state);
       setLicenseInput('');
       setLicenseMsg('Licencia activada correctamente.');
+      onLicenseChanged?.();
     } else {
-      setLicenseMsg(res.error ?? 'Clave inválida.');
+      setLicenseMsg('Ingresa una llave válida.');
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-zinc-900 border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-5 safe-pb">
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-          <h2 className="font-bold text-base">Ajustes, Respaldo y Licencias</h2>
+      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[90dvh] overflow-y-auto border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-4 safe-pb">
+        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
+          <h2 className="font-black text-base tracking-wide text-slate-100">
+            Ajustes, Respaldo y Licencia
+          </h2>
           <button
+            type="button"
             onClick={onClose}
-            className="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+            aria-label="Cerrar ajustes"
+            className="cyber-ring-btn-sm"
           >
-            Cerrar
+            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300 hover:text-white">
+              <CloseIcon className="w-4 h-4" />
+            </span>
           </button>
         </div>
 
         {/* Respaldo ZIP 2 toques */}
-        <section className="flex flex-col gap-2.5 bg-zinc-950/70 border border-zinc-800 rounded-xl p-3.5">
+        <section className="cyber-card flex flex-col gap-2.5 rounded-xl p-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">Respaldo Local (ZIP)</h3>
-            <span className="text-xs text-zinc-400">
+            <h3 className="text-sm font-bold text-cyan-100">Respaldo Local (ZIP)</h3>
+            <span className="text-xs text-slate-400">
               {meta.lastBackupAt
                 ? `Último: ${new Date(meta.lastBackupAt).toLocaleDateString()}`
                 : 'Sin respaldos aún'}
             </span>
           </div>
           {meta.changesSinceBackup > 0 && (
-            <p className="text-xs text-amber-400">
+            <p className="text-xs text-amber-300 font-medium">
               Tienes {meta.changesSinceBackup} cambios sin respaldar.
             </p>
           )}
-          <label className="flex items-center gap-2 text-xs text-zinc-300">
+          <label className="flex items-center gap-2 text-xs text-slate-300">
             <input
               type="checkbox"
               checked={includeMedia}
@@ -174,19 +189,21 @@ export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }:
                 setIncludeMedia(e.target.checked);
                 setPrepared(null);
               }}
-              className="rounded"
+              className="rounded border-cyan-500/40 bg-slate-900"
             />
             Incluir fotos de cartas y audio personalizado
           </label>
           <div className="grid grid-cols-2 gap-2">
             <button
+              type="button"
               disabled={busy}
               onClick={handlePrepareBackup}
-              className="py-2 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-xs font-semibold"
+              className="py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 disabled:opacity-50 text-xs font-semibold text-cyan-100"
             >
               1. Preparar ZIP
             </button>
             <button
+              type="button"
               disabled={!prepared}
               onClick={handleSharePrepared}
               className="py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold"
@@ -194,7 +211,7 @@ export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }:
               2. Compartir / Guardar
             </button>
           </div>
-          <label className="text-xs text-zinc-300 flex flex-col gap-1 pt-1">
+          <label className="text-xs text-slate-300 flex flex-col gap-1 pt-1">
             <span>Restaurar respaldo (reemplaza todos los datos actuales):</span>
             <input
               type="file"
@@ -204,34 +221,37 @@ export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }:
                 void handleRestoreFile(e.target.files?.[0]);
                 e.target.value = '';
               }}
-              className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-zinc-800 file:text-zinc-200"
+              className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-cyan-500/30 file:bg-slate-900 file:text-cyan-100"
             />
           </label>
           {safetyBackup && (
             <button
+              type="button"
               onClick={() => void shareOrDownloadBlob(safetyBackup.blob, `pre-restore-${safetyBackup.fileName}`)}
-              className="text-xs text-amber-400 underline text-left"
+              className="text-xs text-amber-300 underline text-left"
             >
               Guardar respaldo automático previo ({(safetyBackup.sizeBytes / 1024).toFixed(1)} KB)
             </button>
           )}
-          {backupMsg && <p className="text-xs text-zinc-300">{backupMsg}</p>}
+          {backupMsg && <p className="text-xs text-slate-200">{backupMsg}</p>}
         </section>
 
         {/* Licencia Offline Ed25519 */}
-        <section className="flex flex-col gap-2 bg-zinc-950/70 border border-zinc-800 rounded-xl p-3.5">
+        <section className="cyber-card flex flex-col gap-2.5 rounded-xl p-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">Licencia Offline</h3>
+            <h3 className="text-sm font-bold text-cyan-100">Licencia</h3>
             <span
-              className={`text-xs px-2 py-0.5 rounded font-semibold ${
-                license ? 'bg-emerald-500/20 text-emerald-400' : 'bg-zinc-800 text-zinc-400'
+              className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                license
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                  : 'bg-slate-800 text-slate-300 border border-slate-700'
               }`}
             >
               {license ? 'Activa (Pro)' : 'Sin activar'}
             </span>
           </div>
           {license ? (
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-slate-300">
               ID: {license.payload.id} · Activada el{' '}
               {new Date(license.activatedAt).toLocaleDateString()}
             </p>
@@ -241,10 +261,11 @@ export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }:
                 type="text"
                 value={licenseInput}
                 onChange={(e) => setLicenseInput(e.target.value)}
-                placeholder="Pega tu clave DV1..."
-                className="flex-1 text-xs rounded-lg px-2.5 py-2 bg-zinc-900 border border-zinc-700 outline-none"
+                placeholder="Ingresa tu llave de licencia..."
+                className="flex-1 text-xs rounded-lg px-2.5 py-2 bg-slate-950/80 border border-cyan-500/30 text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 outline-none"
               />
               <button
+                type="button"
                 onClick={handleActivateLicense}
                 className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
               >
@@ -252,30 +273,39 @@ export function SettingsModal({ open, onClose, onOpenSpikeLab, onDataRestored }:
               </button>
             </div>
           )}
-          {licenseMsg && <p className="text-xs text-zinc-300">{licenseMsg}</p>}
+          {licenseMsg && (
+            <p
+              className={`text-xs font-medium ${
+                license ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {licenseMsg}
+            </p>
+          )}
         </section>
 
         {/* Licencias Open Source & Aviso Legal */}
         {onOpenSpikeLab && (
           <button
+            type="button"
             onClick={() => {
               onClose();
               onOpenSpikeLab();
             }}
-            className="py-2 px-3 rounded-xl border border-zinc-800 bg-zinc-950/70 hover:bg-zinc-800 text-xs text-zinc-300 font-semibold"
+            className="cyber-card py-2.5 px-3 rounded-xl hover:border-cyan-400/50 text-xs text-cyan-200 font-semibold text-center transition-colors"
           >
             Abrir Laboratorio de Pruebas (Fase 0)
           </button>
         )}
 
-        <section className="flex flex-col gap-1.5 text-xs text-zinc-400 border-t border-zinc-800 pt-3">
-          <p className="font-semibold text-zinc-300">Aviso de no afiliación y Licencias</p>
+        <section className="flex flex-col gap-1.5 text-xs text-slate-400 border-t border-cyan-400/15 pt-3">
+          <p className="font-semibold text-slate-300">Aviso de no afiliación y Licencias</p>
           <p>
             Duel Vault es una herramienta genérica independiente para juegos de cartas coleccionables
             (TCG). No está afiliada, patrocinada ni respaldada por ningún editor oficial. Todas las
             fotos y audios cargados pertenecen al usuario.
           </p>
-          <p className="text-zinc-500">
+          <p className="text-slate-500">
             OCR local impulsado por Tesseract.js y tessdata (Licencia Apache 2.0) + React, Vite,
             Tailwind CSS e idb (Licencia MIT).
           </p>

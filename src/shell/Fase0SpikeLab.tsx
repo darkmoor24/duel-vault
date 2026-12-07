@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { prepareBackupZip, type PreparedBackup } from '../core/db';
 import { fuzzySearchCards, normalizeAliases, normalizeText } from '../core/normalize';
 import type { FuzzyCardIndexEntry, FuzzySearchMatch } from '../core/types';
+import { AppTopBar } from './AppTopBar';
+import { CheckIcon, CloseIcon } from './Icons';
 import { shareOrDownloadBlob } from './SettingsModal';
 import {
   applyOcrTitlePreprocessing,
@@ -41,12 +43,16 @@ interface Fase0SpikeLabProps {
   wakeLockStatus: string;
   wakeLockDesired: boolean;
   onToggleWakeLock: (enable: boolean) => Promise<void>;
+  onOpenMenu: () => void;
+  hasAlertDot?: boolean;
 }
 
 export function Fase0SpikeLab({
   wakeLockStatus,
   wakeLockDesired,
   onToggleWakeLock,
+  onOpenMenu,
+  hasAlertDot = false,
 }: Fase0SpikeLabProps) {
   // 1. OCR & 1-Photo test state
   const [ocrReady, setOcrReady] = useState(false);
@@ -248,17 +254,19 @@ export function Fase0SpikeLab({
   const hitRate = totalSamples > 0 ? Math.round((hits / totalSamples) * 100) : null;
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 pt-4 pb-24 max-w-lg mx-auto w-full flex flex-col gap-4">
-      <header className="border-b border-zinc-800 pb-3">
-        <h1 className="text-lg font-bold">Fase 0 · Laboratorio en Android 15</h1>
-        <p className="text-xs text-zinc-400">
-          Valida OCR (umbral ≥80% top-3), 1 foto + miniatura, teclado 180°, audio, Wake Lock y ZIP 2
-          toques en tu teléfono real.
-        </p>
-      </header>
+    <div className="flex-1 flex flex-col min-h-0 cyber-arena-bg cyber-hex-mesh w-full overflow-hidden">
+      <AppTopBar
+        title="Fase 0 · Laboratorio"
+        subtitle="Diagnóstico OCR, cámara, audio, Wake Lock y ZIP"
+        onOpenMenu={onOpenMenu}
+        hasAlertDot={hasAlertDot}
+      />
+
+      <div className="flex-1 overflow-y-auto px-4 pt-4 pb-8 safe-pb safe-pl safe-pr">
+        <div className="max-w-4xl mx-auto w-full flex flex-col gap-4">
 
       {/* 1. OCR Offline + 1-Foto */}
-      <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-3">
+      <section className="cyber-card rounded-2xl p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold">1. OCR Offline + 1 Foto</h2>
           <span
@@ -401,16 +409,20 @@ export function Fase0SpikeLab({
             <div className="flex items-center justify-between pt-1">
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={() => setHits((h) => h + 1)}
-                  className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
+                  className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
                 >
-                  ✓ Acierto Top-3
+                  <CheckIcon className="w-3.5 h-3.5" />
+                  <span>Acierto Top-3</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setMisses((m) => m + 1)}
-                  className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold"
+                  className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold inline-flex items-center gap-1"
                 >
-                  ✗ Fallo
+                  <CloseIcon className="w-3.5 h-3.5" />
+                  <span>Fallo</span>
                 </button>
               </div>
               <span className="font-bold">
@@ -511,8 +523,10 @@ export function Fase0SpikeLab({
             2. Compartir / Guardar
           </button>
         </div>
-        {zipMsg && <p className="text-zinc-300">{zipMsg}</p>}
+        {zipMsg && <p className="text-slate-300">{zipMsg}</p>}
       </section>
+        </div>
+      </div>
 
       {/* Modal de teclado 180° */}
       {keypadPlayer !== null && (

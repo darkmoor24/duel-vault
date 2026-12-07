@@ -213,8 +213,8 @@ export async function resetDbConnectionForTests(): Promise<void> {
 export function defaultDuelSession(): DuelSessionState {
   return {
     players: [
-      { lp: 8000, barColor: '#f59e0b' },
-      { lp: 8000, barColor: '#10b981' },
+      { lp: 8000, barColor: '#22d3ee', counter: 0 },
+      { lp: 8000, barColor: '#f43f5e', counter: 0 },
     ],
     turn: { number: 1, activePlayer: 0, phase: 'DP' },
     history: [],

@@ -72,6 +72,9 @@ export interface MediaAssetRecord {
 export interface DuelPlayerState {
   lp: number;
   barColor: string;
+  name?: string;
+  counter?: number;
+  counterLabel?: string;
 }
 
 export interface DuelTurnState {
@@ -118,6 +121,7 @@ export interface MetaState {
   migratedFrom?: 'v1';
   lastBackupAt?: number;
   changesSinceBackup: number;
+  recentNicknames?: string[];
 }
 
 export interface LicensePayload {

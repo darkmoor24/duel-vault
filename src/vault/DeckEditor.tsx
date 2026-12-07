@@ -24,6 +24,8 @@ import {
   type CopyAction,
 } from '../core/types';
 import { CardScannerModal } from '../scanner/CardScannerModal';
+import { AppTopBar } from '../shell/AppTopBar';
+import { CameraIcon, ChevronLeftIcon, CloseIcon, EditPencilIcon } from '../shell/Icons';
 import { CardThumb } from './CardThumb';
 
 interface DeckEditorProps {
@@ -31,9 +33,18 @@ interface DeckEditorProps {
   syncVersion: number;
   onBack: () => void;
   onDataChanged: () => void;
+  onOpenMenu?: () => void;
+  hasAlertDot?: boolean;
 }
 
-export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckEditorProps) {
+export function DeckEditor({
+  deckId,
+  syncVersion,
+  onBack,
+  onDataChanged,
+  onOpenMenu,
+  hasAlertDot = false,
+}: DeckEditorProps) {
   const [details, setDetails] = useState<DeckDetailsResult | null>(null);
   const [activeZone, setActiveZone] = useState<CardZone>('MAIN');
   const [editingName, setEditingName] = useState(false);
@@ -167,82 +178,110 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
     : allCards;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 max-w-lg mx-auto w-full">
-      {/* Header */}
-      <div className="p-4 pb-3 border-b border-zinc-800 flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            onClick={onBack}
-            className="px-2.5 py-1.5 rounded-lg bg-zinc-800 text-xs font-semibold shrink-0"
-          >
-            ← Mazos
-          </button>
-
-          {editingName ? (
-            <div className="flex-1 flex gap-1.5">
-              <input
-                type="text"
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                className="flex-1 rounded-lg bg-zinc-950 border border-zinc-700 px-2.5 py-1 text-xs"
-              />
-              <button
-                onClick={async () => {
-                  try {
-                    await renameDeck(deck.id, nameDraft);
-                    setEditingName(false);
-                    await loadDetails();
-                    onDataChanged();
-                  } catch (err) {
-                    setActionError(err instanceof Error ? err.message : 'Error al renombrar.');
-                  }
-                }}
-                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-              >
-                OK
-              </button>
-            </div>
-          ) : (
+    <div className="flex-1 flex flex-col min-h-0 cyber-arena-bg cyber-hex-mesh w-full overflow-hidden">
+      {onOpenMenu && (
+        <AppTopBar
+          title={deck.name}
+          subtitle="Editor de Mazo"
+          onOpenMenu={onOpenMenu}
+          hasAlertDot={hasAlertDot}
+          rightSlot={
             <button
-              onClick={() => setEditingName(true)}
-              className="flex-1 text-left font-bold text-base truncate"
-              title="Tocar para renombrar"
+              type="button"
+              onClick={onBack}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-cyan-500/30 text-cyan-100 text-xs font-semibold flex items-center gap-1"
             >
-              {deck.name} ✎
+              <ChevronLeftIcon className="w-3.5 h-3.5" />
+              <span>Mazos</span>
             </button>
-          )}
+          }
+        />
+      )}
 
-          <button
-            onClick={async () => {
-              await setDeckEnforceLimits(deck.id, !deck.enforceLimits);
-              await loadDetails();
-              onDataChanged();
-            }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 ${
-              deck.enforceLimits
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                : 'bg-zinc-800 text-zinc-300'
-            }`}
-          >
-            {deck.enforceLimits ? 'Reglas ON' : 'Casual'}
-          </button>
-        </div>
+      {/* Header & Workspace Split */}
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row max-w-6xl mx-auto w-full">
+        <div className="p-4 pb-3 border-b md:border-b-0 md:border-r border-cyan-400/15 md:w-80 lg:w-96 shrink-0 flex flex-col gap-3 bg-slate-950/35">
+          <div className="flex items-center justify-between gap-2">
+            {!onOpenMenu && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-cyan-500/30 text-xs font-semibold shrink-0 flex items-center gap-1"
+              >
+                <ChevronLeftIcon className="w-3.5 h-3.5" />
+                <span>Mazos</span>
+              </button>
+            )}
 
-        {/* Validity & Assemble Banner */}
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span
-            className={`px-2 py-0.5 rounded-md font-semibold ${
-              !deck.enforceLimits
-                ? 'bg-zinc-800 text-zinc-300'
+            {editingName ? (
+              <div className="flex-1 flex gap-1.5">
+                <input
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  className="flex-1 rounded-lg bg-slate-950 border border-cyan-500/30 px-2.5 py-1 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await renameDeck(deck.id, nameDraft);
+                      setEditingName(false);
+                      await loadDetails();
+                      onDataChanged();
+                    } catch (err) {
+                      setActionError(err instanceof Error ? err.message : 'Error al renombrar.');
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                >
+                  OK
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingName(true)}
+                className="flex-1 text-left font-bold text-sm sm:text-base text-white truncate flex items-center gap-1.5"
+                title="Tocar para renombrar"
+              >
+                <span className="truncate">{deck.name}</span>
+                <EditPencilIcon className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={async () => {
+                await setDeckEnforceLimits(deck.id, !deck.enforceLimits);
+                await loadDetails();
+                onDataChanged();
+              }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 border ${
+                deck.enforceLimits
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                  : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+            >
+              {deck.enforceLimits ? 'Reglas ON' : 'Casual'}
+            </button>
+          </div>
+
+          {/* Validity & Assemble Banner */}
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span
+              className={`px-2 py-0.5 rounded-md font-semibold ${
+                !deck.enforceLimits
+                  ? 'bg-slate-800 text-slate-300'
+                  : validity.valid
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {!deck.enforceLimits
+                ? 'Modo Casual'
                 : validity.valid
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-amber-500/20 text-amber-300'
-            }`}
-          >
-            {!deck.enforceLimits
-              ? 'Modo Casual'
-              : validity.valid
-                ? 'Deck válido'
+                  ? 'Deck válido'
                 : validity.violations[0] ?? 'Incompleto'}
           </span>
 
@@ -291,20 +330,23 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
         {/* Add / Scan Actions */}
         <div className="grid grid-cols-2 gap-2 text-xs">
           <button
+            type="button"
             onClick={() => {
               setPickedCard(null);
               setAddQuery('');
               setAddModalOpen(true);
             }}
-            className="py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 font-semibold"
+            className="py-2 rounded-xl bg-slate-900 border border-cyan-500/30 hover:border-cyan-300/60 text-cyan-100 font-semibold"
           >
             + De mi colección
           </button>
           <button
+            type="button"
             onClick={() => setScannerOpen(true)}
-            className="py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold"
+            className="py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold flex items-center justify-center gap-1.5"
           >
-            📷 Escanear carta
+            <CameraIcon className="w-3.5 h-3.5" />
+            <span>Escanear carta</span>
           </button>
         </div>
 
@@ -312,9 +354,9 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
       </div>
 
       {/* Slots List */}
-      <div className="flex-1 overflow-y-auto p-4 pb-20 flex flex-col gap-2.5">
+      <div className="flex-1 overflow-y-auto p-4 pb-8 safe-pb grid grid-cols-1 lg:grid-cols-2 gap-2.5 content-start">
         {zoneSlots.length === 0 && (
-          <div className="text-center py-10 text-xs text-zinc-500">
+          <div className="col-span-full text-center py-10 text-xs text-slate-400">
             Zona {activeZone} vacía. Agrega o escanea cartas arriba.
           </div>
         )}
@@ -328,7 +370,7 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
           return (
             <div
               key={`${slot.cardId}:${slot.zone}`}
-              className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex flex-col gap-2 text-xs"
+              className="cyber-card rounded-2xl p-3 flex flex-col gap-2 text-xs"
             >
               <div className="flex items-center gap-3">
                 <CardThumb cardId={card.id} alt={card.name} className="w-11 h-14" />
@@ -336,11 +378,12 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-sm truncate">{card.name}</span>
                     <button
+                      type="button"
                       onClick={() => void handleSetQty(card.id, 0)}
                       aria-label="Quitar del mazo"
-                      className="text-zinc-500 hover:text-rose-400 px-1.5 font-bold"
+                      className="text-slate-400 hover:text-rose-400 p-1 rounded"
                     >
-                      ✕
+                      <CloseIcon className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   <div className="flex items-center justify-between pt-1.5 gap-2">
@@ -441,7 +484,7 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
         })}
 
         {/* Delete Deck */}
-        <div className="pt-4">
+        <div className="col-span-full pt-4">
           {!confirmDelete ? (
             <button
               onClick={() => setConfirmDelete(true)}
@@ -453,7 +496,7 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
             <div className="grid grid-cols-2 gap-2 text-xs">
               <button
                 onClick={() => setConfirmDelete(false)}
-                className="py-2 rounded-xl bg-zinc-800 font-semibold"
+                className="py-2 rounded-xl bg-slate-800 font-semibold"
               >
                 Cancelar
               </button>
@@ -470,6 +513,7 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* Scanner in Deck Context */}
@@ -519,8 +563,8 @@ export function DeckEditor({ deckId, syncVersion, onBack, onDataChanged }: DeckE
                 />
                 <div className="max-h-80 overflow-y-auto flex flex-col gap-2">
                   {modalVisibleCards.length === 0 && (
-                    <p className="text-zinc-500 text-center py-6">
-                      Sin cartas que coincidan. Usa &ldquo;📷 Escanear carta&rdquo; para dar de alta una nueva.
+                    <p className="text-slate-400 text-center py-6">
+                      Sin cartas que coincidan. Usa &ldquo;Escanear carta&rdquo; para dar de alta una nueva.
                     </p>
                   )}
                   {modalVisibleCards.map((item) => (

@@ -14,19 +14,22 @@ import {
 
 export const DUEL_PHASES: readonly DuelPhase[] = ['DP', 'SP', 'MP1', 'BP', 'MP2', 'EP'];
 
+export const DRAW_PHASE_SECONDS = 25;
+export const MAX_PLAYER_COUNTER = 99;
+
 export const BAR_PALETTE: readonly string[] = [
-  '#ef4444',
-  '#f97316',
-  '#f59e0b',
-  '#eab308',
-  '#22c55e',
-  '#10b981',
-  '#06b6d4',
+  '#22d3ee',
+  '#f43f5e',
   '#3b82f6',
-  '#6366f1',
+  '#f59e0b',
+  '#10b981',
   '#a855f7',
   '#ec4899',
-  '#ffffff',
+  '#14b8a6',
+  '#ef4444',
+  '#eab308',
+  '#6366f1',
+  '#e2e8f0',
 ];
 
 export const DEFAULT_DUEL_AUDIO: DuelAudioSettings = {
@@ -169,12 +172,44 @@ export function applyReset(state: DuelSessionState, now = Date.now()): DuelSessi
   const players = clonePlayers(state.players);
   players[0].lp = 8000;
   players[1].lp = 8000;
+  players[0].counter = 0;
+  players[1].counter = 0;
   const after: [number, number] = [8000, 8000];
 
   return {
     ...state,
     players,
     turn: { number: 1, activePlayer: 0, phase: 'DP' },
+    history: appendHistory(state.history, {
+      id: generateId(),
+      type: 'reset',
+      player: 'both',
+      before,
+      after,
+      turnNumber: state.turn.number,
+      phase: state.turn.phase,
+      timestamp: now,
+    }),
+  };
+}
+
+export function startNewDuel(
+  state: DuelSessionState,
+  starter: 0 | 1,
+  now = Date.now(),
+): DuelSessionState {
+  const before: [number, number] = [state.players[0].lp, state.players[1].lp];
+  const players = clonePlayers(state.players);
+  players[0].lp = 8000;
+  players[1].lp = 8000;
+  players[0].counter = 0;
+  players[1].counter = 0;
+  const after: [number, number] = [8000, 8000];
+
+  return {
+    ...state,
+    players,
+    turn: { number: 1, activePlayer: starter, phase: 'DP' },
     history: appendHistory(state.history, {
       id: generateId(),
       type: 'reset',
@@ -208,6 +243,54 @@ export function setPlayerBarColor(
 ): DuelSessionState {
   const players = clonePlayers(state.players);
   players[player].barColor = color;
+  return { ...state, players };
+}
+
+export function setPlayerName(
+  state: DuelSessionState,
+  player: 0 | 1,
+  name: string,
+): DuelSessionState {
+  const players = clonePlayers(state.players);
+  const trimmed = name.trim().slice(0, 20);
+  if (trimmed) {
+    players[player].name = trimmed;
+  } else {
+    delete players[player].name;
+  }
+  return { ...state, players };
+}
+
+export function adjustPlayerCounter(
+  state: DuelSessionState,
+  player: 0 | 1,
+  delta: number,
+): DuelSessionState {
+  const players = clonePlayers(state.players);
+  const curr = Number.isFinite(players[player].counter) ? Number(players[player].counter) : 0;
+  const next = Math.max(0, Math.min(MAX_PLAYER_COUNTER, Math.trunc(curr + delta)));
+  players[player].counter = next;
+  return { ...state, players };
+}
+
+export function resetPlayerCounter(state: DuelSessionState, player: 0 | 1): DuelSessionState {
+  const players = clonePlayers(state.players);
+  players[player].counter = 0;
+  return { ...state, players };
+}
+
+export function setPlayerCounterLabel(
+  state: DuelSessionState,
+  player: 0 | 1,
+  label: string,
+): DuelSessionState {
+  const players = clonePlayers(state.players);
+  const trimmed = label.trim().slice(0, 16);
+  if (trimmed) {
+    players[player].counterLabel = trimmed;
+  } else {
+    delete players[player].counterLabel;
+  }
   return { ...state, players };
 }
 
@@ -302,10 +385,32 @@ export function loadDuelSessionFastSync(): DuelSessionState {
             {
               lp: clampLp(parsed.players[0]?.lp ?? 8000),
               barColor: parsed.players[0]?.barColor || base.players[0].barColor,
+              ...(typeof parsed.players[0]?.name === 'string' && parsed.players[0].name.trim()
+                ? { name: parsed.players[0].name.trim().slice(0, 20) }
+                : {}),
+              counter: Math.max(
+                0,
+                Math.min(MAX_PLAYER_COUNTER, Math.trunc(Number(parsed.players[0]?.counter) || 0)),
+              ),
+              ...(typeof parsed.players[0]?.counterLabel === 'string' &&
+              parsed.players[0].counterLabel.trim()
+                ? { counterLabel: parsed.players[0].counterLabel.trim().slice(0, 16) }
+                : {}),
             },
             {
               lp: clampLp(parsed.players[1]?.lp ?? 8000),
               barColor: parsed.players[1]?.barColor || base.players[1].barColor,
+              ...(typeof parsed.players[1]?.name === 'string' && parsed.players[1].name.trim()
+                ? { name: parsed.players[1].name.trim().slice(0, 20) }
+                : {}),
+              counter: Math.max(
+                0,
+                Math.min(MAX_PLAYER_COUNTER, Math.trunc(Number(parsed.players[1]?.counter) || 0)),
+              ),
+              ...(typeof parsed.players[1]?.counterLabel === 'string' &&
+              parsed.players[1].counterLabel.trim()
+                ? { counterLabel: parsed.players[1].counterLabel.trim().slice(0, 16) }
+                : {}),
             },
           ],
           turn: parsed.turn ?? base.turn,

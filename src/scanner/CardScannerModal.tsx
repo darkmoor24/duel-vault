@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CameraIcon, CloseIcon } from '../shell/Icons';
 import {
   addPhysicalCopies,
   DuplicateCardError,
@@ -311,32 +312,37 @@ export function CardScannerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-zinc-900 border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 safe-pb text-xs">
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
+      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[92dvh] overflow-y-auto border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 safe-pb text-xs">
+        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5">
           <div>
-            <h2 className="font-bold text-sm">
+            <h2 className="font-black text-sm text-white">
               {deckContext ? `Escanear para ${deckContext.deckName} (${deckContext.zone})` : 'Escanear carta'}
             </h2>
-            <p className="text-zinc-400">1 foto guarda miniatura y lee el nombre offline</p>
+            <p className="text-slate-400">1 foto guarda miniatura y lee el nombre offline</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
+            aria-label="Cerrar escáner"
+            className="cyber-ring-btn-sm"
           >
-            Cerrar
+            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
+              <CloseIcon className="w-4 h-4" />
+            </span>
           </button>
         </div>
 
         {!ocrReady && (
-          <div className="bg-amber-950/50 border border-amber-700/50 rounded-xl p-2.5 flex flex-col gap-2">
+          <div className="cyber-card border-amber-500/40 rounded-xl p-2.5 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-amber-200">Motor OCR offline no descargado (~7 MB)</span>
               <button
+                type="button"
                 onClick={handleDownloadOcr}
                 disabled={ocrDlPct !== null}
                 className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold shrink-0"
@@ -352,8 +358,9 @@ export function CardScannerModal({
           </div>
         )}
 
-        <label className="py-2.5 px-3 rounded-xl border border-dashed border-zinc-600 bg-zinc-950 text-center font-semibold cursor-pointer hover:border-amber-500">
-          {thumbUrl ? '📷 Tomar otra foto' : '📷 Tomar 1 foto de la carta'}
+        <label className="py-2.5 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
+          <CameraIcon className="w-4 h-4 text-cyan-300" />
+          <span>{thumbUrl ? 'Tomar otra foto' : 'Tomar 1 foto de la carta'}</span>
           <input
             type="file"
             accept="image/*"

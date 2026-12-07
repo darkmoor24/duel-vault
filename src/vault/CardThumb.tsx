@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getCardMediaBlob } from '../core/db';
+import { DeckStackIcon } from '../shell/Icons';
 
 interface CardThumbProps {
   cardId: string;
@@ -28,9 +29,9 @@ export function CardThumb({ cardId, alt, className = 'w-12 h-16', refreshKey = 0
   if (!url) {
     return (
       <div
-        className={`${className} rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-xs text-zinc-500 shrink-0`}
+        className={`${className} rounded-lg bg-slate-900 border border-cyan-500/25 flex items-center justify-center text-cyan-400/70 shrink-0`}
       >
-        🃏
+        <DeckStackIcon className="w-5 h-5" />
       </div>
     );
   }
@@ -39,7 +40,7 @@ export function CardThumb({ cardId, alt, className = 'w-12 h-16', refreshKey = 0
     <img
       src={url}
       alt={alt}
-      className={`${className} rounded-lg object-cover border border-zinc-700 shrink-0`}
+      className={`${className} rounded-lg object-cover border border-cyan-500/30 shrink-0`}
     />
   );
 }

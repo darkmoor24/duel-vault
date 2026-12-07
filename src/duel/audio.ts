@@ -197,21 +197,132 @@ export class DuelAudioEngine {
   }
 
   playRollSound(muted: boolean): void {
+    this.playDiceRollSound(muted);
+  }
+
+  playCoinFlipSound(muted: boolean): void {
     if (muted) return;
     try {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
-      [520, 680, 920].forEach((freq, idx) => {
+      const launch = ctx.createOscillator();
+      const launchGain = ctx.createGain();
+      launch.type = 'sine';
+      launch.frequency.setValueAtTime(1680, now);
+      launch.frequency.exponentialRampToValueAtTime(2840, now + 0.08);
+      launchGain.gain.setValueAtTime(0.11, now);
+      launchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      launch.connect(launchGain);
+      launchGain.connect(ctx.destination);
+      launch.start(now);
+      launch.stop(now + 0.15);
+
+      [0.32, 0.56, 0.88].forEach((offset, idx) => {
+        const ping = ctx.createOscillator();
+        const gain = ctx.createGain();
+        ping.type = 'triangle';
+        ping.frequency.setValueAtTime(idx === 2 ? 1560 : 2100 + idx * 140, now + offset);
+        gain.gain.setValueAtTime(idx === 2 ? 0.12 : 0.06, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + (idx === 2 ? 0.16 : 0.07));
+        ping.connect(gain);
+        gain.connect(ctx.destination);
+        ping.start(now + offset);
+        ping.stop(now + offset + (idx === 2 ? 0.17 : 0.08));
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  playDiceRollSound(muted: boolean): void {
+    if (muted) return;
+    try {
+      const { ctx } = this.nudgeResumeSync();
+      const now = ctx.currentTime;
+      const offsets = [0, 0.09, 0.2, 0.34, 0.52];
+      const freqs = [620, 740, 560, 680, 480];
+      offsets.forEach((offset, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.05);
-        gain.gain.setValueAtTime(0.1, now + idx * 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.06);
+        osc.frequency.setValueAtTime(freqs[idx] ?? 580, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(260, now + offset + 0.04);
+        gain.gain.setValueAtTime(0.11 - idx * 0.014, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.045);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(now + idx * 0.05);
-        osc.stop(now + idx * 0.05 + 0.07);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.05);
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  playDrawReminderDone(muted: boolean): void {
+    if (muted) return;
+    try {
+      const { ctx } = this.nudgeResumeSync();
+      const now = ctx.currentTime;
+      [660, 990].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+        gain.gain.setValueAtTime(0.09, now + idx * 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.16);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.09);
+        osc.stop(now + idx * 0.09 + 0.17);
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  playCounterTick(muted: boolean, delta: number): void {
+    if (muted) return;
+    try {
+      const { ctx } = this.nudgeResumeSync();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      if (delta >= 0) {
+        osc.frequency.setValueAtTime(880, now);
+        osc.frequency.exponentialRampToValueAtTime(1240, now + 0.06);
+      } else {
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.exponentialRampToValueAtTime(420, now + 0.06);
+      }
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    } catch {
+      // Ignore
+    }
+  }
+
+  playDuelStartSound(muted: boolean): void {
+    if (muted) return;
+    try {
+      const { ctx } = this.nudgeResumeSync();
+      const now = ctx.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+        gain.gain.setValueAtTime(0.11, now + idx * 0.07);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.07);
+        osc.stop(now + idx * 0.07 + 0.24);
       });
     } catch {
       // Ignore

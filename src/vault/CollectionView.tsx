@@ -14,15 +14,24 @@ import {
 } from '../core/db';
 import { BINDER_LOCATION, type DefaultCardZone } from '../core/types';
 import { CardScannerModal } from '../scanner/CardScannerModal';
+import { AppTopBar } from '../shell/AppTopBar';
+import { CameraIcon, PlusIcon } from '../shell/Icons';
 import { canvasToJpegBlob, downscaleImageFile } from '../shell/ocrClient';
 import { CardThumb } from './CardThumb';
 
 interface CollectionViewProps {
   syncVersion: number;
   onDataChanged: () => void;
+  onOpenMenu: () => void;
+  hasAlertDot?: boolean;
 }
 
-export function CollectionView({ syncVersion, onDataChanged }: CollectionViewProps) {
+export function CollectionView({
+  syncVersion,
+  onDataChanged,
+  onOpenMenu,
+  hasAlertDot = false,
+}: CollectionViewProps) {
   const [cards, setCards] = useState<CardWithLocationSummary[]>([]);
   const [query, setQuery] = useState('');
   const [matchedIds, setMatchedIds] = useState<Set<string> | null>(null);
@@ -167,54 +176,65 @@ export function CollectionView({ syncVersion, onDataChanged }: CollectionViewPro
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 max-w-lg mx-auto w-full">
-      {/* Header + Search */}
-      <div className="p-4 pb-3 border-b border-zinc-800 flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-lg font-bold">Mi Colección</h1>
-            <p className="text-xs text-zinc-400">{cards.length} cartas registradas</p>
-          </div>
-          <div className="flex gap-2">
+    <div className="flex-1 flex flex-col min-h-0 cyber-arena-bg cyber-hex-mesh w-full overflow-hidden">
+      <AppTopBar
+        title="Mi Colección"
+        subtitle={`${cards.length} cartas registradas`}
+        onOpenMenu={onOpenMenu}
+        hasAlertDot={hasAlertDot}
+        rightSlot={
+          <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={openCreateManual}
-              className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-cyan-500/30 hover:border-cyan-300/60 text-cyan-100 text-xs font-semibold flex items-center gap-1"
             >
-              + Manual
+              <PlusIcon className="w-3.5 h-3.5" />
+              <span>Manual</span>
             </button>
             <button
+              type="button"
               onClick={() => setScannerOpen(true)}
-              className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"
             >
-              📷 Escanear
+              <CameraIcon className="w-3.5 h-3.5" />
+              <span>Escanear</span>
             </button>
           </div>
+        }
+      />
+
+      {/* Search */}
+      <div className="px-4 py-2.5 border-b border-cyan-400/15 bg-slate-950/40 shrink-0 safe-pl safe-pr">
+        <div className="max-w-5xl mx-auto">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar carta por nombre o alias (ES/EN)..."
+            className="w-full rounded-xl bg-slate-950/90 border border-cyan-500/25 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-cyan-400"
+          />
         </div>
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar carta por nombre o alias (ES/EN)..."
-          className="w-full rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-amber-500"
-        />
       </div>
 
-      {/* Cards List */}
-      <div className="flex-1 overflow-y-auto p-4 pb-20 flex flex-col gap-2.5">
-        {visibleCards.length === 0 && (
-          <div className="text-center py-12 text-xs text-zinc-500">
-            {cards.length === 0
-              ? 'Aún no tienes cartas registradas. Toca "📷 Escanear" o "+ Manual" para empezar.'
-              : 'No se encontraron cartas con ese texto.'}
-          </div>
-        )}
+      {/* Cards Grid */}
+      <div className="flex-1 overflow-y-auto p-4 pb-8 safe-pb safe-pl safe-pr">
+        <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 content-start">
+          {visibleCards.length === 0 && (
+            <div className="col-span-full text-center py-12 text-xs text-slate-400">
+              {cards.length === 0
+                ? 'Aún no tienes cartas registradas. Toca "Escanear" o "Manual" para empezar.'
+                : 'No se encontraron cartas con ese texto.'}
+            </div>
+          )}
 
-        {visibleCards.map((item) => (
-          <button
-            key={item.card.id}
-            onClick={() => void openEditCard(item)}
-            className="text-left bg-zinc-900/90 hover:bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex items-center gap-3 active:scale-[0.99] transition"
-          >
+          {visibleCards.map((item) => (
+            <button
+              key={item.card.id}
+              type="button"
+              onClick={() => void openEditCard(item)}
+              className="cyber-card text-left hover:border-cyan-400/50 rounded-2xl p-3 flex items-center gap-3 active:scale-[0.99] transition"
+            >
             <CardThumb cardId={item.card.id} alt={item.card.name} refreshKey={thumbTick} />
             <div className="flex-1 min-w-0 flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
@@ -247,6 +267,7 @@ export function CollectionView({ syncVersion, onDataChanged }: CollectionViewPro
             </div>
           </button>
         ))}
+        </div>
       </div>
 
       {/* Scanner Modal */}
@@ -296,8 +317,9 @@ export function CollectionView({ syncVersion, onDataChanged }: CollectionViewPro
                   refreshKey={thumbTick}
                 />
               ) : null}
-              <label className="flex-1 py-2.5 px-3 rounded-xl border border-dashed border-zinc-600 bg-zinc-950 text-center font-semibold cursor-pointer">
-                📷 {editingId ? 'Cambiar foto' : 'Agregar foto (opcional)'}
+              <label className="flex-1 py-2.5 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
+                <CameraIcon className="w-4 h-4 text-cyan-300" />
+                <span>{editingId ? 'Cambiar foto' : 'Agregar foto (opcional)'}</span>
                 <input
                   type="file"
                   accept="image/*"

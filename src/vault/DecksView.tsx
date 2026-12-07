@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createDeck, listDecksWithSummaries, type DeckSummaryItem } from '../core/db';
+import { AppTopBar } from '../shell/AppTopBar';
+import { PlusIcon } from '../shell/Icons';
 import { DeckEditor } from './DeckEditor';
 
 interface DecksViewProps {
   syncVersion: number;
   onDataChanged: () => void;
+  onOpenMenu: () => void;
+  hasAlertDot?: boolean;
 }
 
-export function DecksView({ syncVersion, onDataChanged }: DecksViewProps) {
+export function DecksView({
+  syncVersion,
+  onDataChanged,
+  onOpenMenu,
+  hasAlertDot = false,
+}: DecksViewProps) {
   const [decks, setDecks] = useState<DeckSummaryItem[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -28,6 +37,8 @@ export function DecksView({ syncVersion, onDataChanged }: DecksViewProps) {
       <DeckEditor
         deckId={selectedDeckId}
         syncVersion={syncVersion}
+        onOpenMenu={onOpenMenu}
+        hasAlertDot={hasAlertDot}
         onBack={() => {
           setSelectedDeckId(null);
           void loadDecks();
@@ -55,87 +66,94 @@ export function DecksView({ syncVersion, onDataChanged }: DecksViewProps) {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 max-w-lg mx-auto w-full">
-      <div className="p-4 pb-3 border-b border-zinc-800 flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold">Mis Mazos</h1>
-          <p className="text-xs text-zinc-400">{decks.length} mazos guardados</p>
-        </div>
-        <button
-          onClick={() => {
-            setNewName('');
-            setEnforceLimits(true);
-            setCreateError('');
-            setCreateOpen(true);
-          }}
-          className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
-        >
-          + Nuevo mazo
-        </button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-4 pb-20 flex flex-col gap-2.5">
-        {decks.length === 0 && (
-          <div className="text-center py-12 text-xs text-zinc-500">
-            Crea tu primer mazo para armar tu decklist ideal y rastrear cartas físicas compartidas.
-          </div>
-        )}
-
-        {decks.map(({ deck, validity, missingPhysicalCount, presentPhysicalCount, totalNeededCount }) => (
+    <div className="flex-1 flex flex-col min-h-0 cyber-arena-bg cyber-hex-mesh w-full overflow-hidden">
+      <AppTopBar
+        title="Mis Mazos"
+        subtitle={`${decks.length} mazos guardados`}
+        onOpenMenu={onOpenMenu}
+        hasAlertDot={hasAlertDot}
+        rightSlot={
           <button
-            key={deck.id}
-            onClick={() => setSelectedDeckId(deck.id)}
-            className="text-left bg-zinc-900/90 hover:bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 flex flex-col gap-2 active:scale-[0.99] transition"
+            type="button"
+            onClick={() => {
+              setNewName('');
+              setEnforceLimits(true);
+              setCreateError('');
+              setCreateOpen(true);
+            }}
+            className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-base truncate">{deck.name}</span>
-              <span
-                className={`text-xs px-2 py-0.5 rounded-full font-semibold shrink-0 ${
-                  missingPhysicalCount === 0 && totalNeededCount > 0
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : missingPhysicalCount > 0
-                      ? 'bg-amber-500/20 text-amber-300'
-                      : 'bg-zinc-800 text-zinc-400'
-                }`}
-              >
-                {totalNeededCount === 0
-                  ? 'Vacío'
-                  : missingPhysicalCount === 0
-                    ? 'Listo para jugar'
-                    : `Faltan ${missingPhysicalCount} físicas`}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-zinc-400">
-              <span>
-                Main {validity.mainCount} · Extra {validity.extraCount} · Side {validity.sideCount}
-              </span>
-              <span className="tabular-nums">
-                {presentPhysicalCount}/{totalNeededCount} presentes
-              </span>
-            </div>
+            <PlusIcon className="w-3.5 h-3.5" />
+            <span>Nuevo mazo</span>
           </button>
-        ))}
+        }
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 pb-8 safe-pb safe-pl safe-pr">
+        <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {decks.length === 0 && (
+            <div className="col-span-full text-center py-12 text-xs text-slate-400">
+              Crea tu primer mazo para armar tu decklist ideal y rastrear cartas físicas compartidas.
+            </div>
+          )}
+
+          {decks.map(({ deck, validity, missingPhysicalCount, presentPhysicalCount, totalNeededCount }) => (
+            <button
+              key={deck.id}
+              type="button"
+              onClick={() => setSelectedDeckId(deck.id)}
+              className="cyber-card text-left hover:border-cyan-400/50 rounded-2xl p-4 flex flex-col gap-2 active:scale-[0.99] transition"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-base text-white truncate">{deck.name}</span>
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-full font-semibold shrink-0 ${
+                    missingPhysicalCount === 0 && totalNeededCount > 0
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                      : missingPhysicalCount > 0
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                        : 'bg-slate-800 text-slate-300 border border-slate-700'
+                  }`}
+                >
+                  {totalNeededCount === 0
+                    ? 'Vacío'
+                    : missingPhysicalCount === 0
+                      ? 'Listo para jugar'
+                      : `Faltan ${missingPhysicalCount} físicas`}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>
+                  Main {validity.mainCount} · Extra {validity.extraCount} · Side {validity.sideCount}
+                </span>
+                <span className="tabular-nums text-cyan-200">
+                  {presentPhysicalCount}/{totalNeededCount} presentes
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
       </div>
 
       {createOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setCreateOpen(false);
           }}
         >
-          <div className="w-full max-w-xs bg-zinc-900 border border-zinc-700 rounded-2xl p-4 flex flex-col gap-3 text-xs">
-            <h2 className="font-bold text-sm">Nuevo Mazo</h2>
+          <div className="cyber-drawer w-full max-w-xs border border-cyan-400/30 rounded-2xl p-4 flex flex-col gap-3 text-xs">
+            <h2 className="font-black text-sm text-white">Nuevo Mazo</h2>
             <input
               type="text"
               autoFocus
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Ej. Fire Kings, Dragón..."
-              className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm outline-none focus:border-amber-500"
+              className="w-full rounded-xl bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
             />
-            <label className="flex items-center justify-between text-zinc-300">
+            <label className="flex items-center justify-between text-slate-300">
               <span>Aplicar límites (40-60 / 15 / máx 3)</span>
               <input
                 type="checkbox"
@@ -146,12 +164,14 @@ export function DecksView({ syncVersion, onDataChanged }: DecksViewProps) {
             {createError && <p className="text-rose-400">{createError}</p>}
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
+                type="button"
                 onClick={() => setCreateOpen(false)}
-                className="py-2 rounded-xl bg-zinc-800 font-semibold"
+                className="py-2 rounded-xl bg-slate-900 border border-slate-700 font-semibold text-slate-300"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 disabled={!newName.trim()}
                 onClick={handleCreate}
                 className="py-2 rounded-xl bg-amber-600 disabled:opacity-40 text-white font-bold"
