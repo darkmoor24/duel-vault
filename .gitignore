@@ -21,3 +21,6 @@ keys/
 shot*.png
 .DS_Store
 Thumbs.db
+
+# Local graphify index
+graphify-out/
