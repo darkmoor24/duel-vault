@@ -1,0 +1,498 @@
+// Pipeline híbrido de 3 etapas (specs §4), TS puro y testeable sin WASM.
+// Etapa 0: quality gates sobre ImageData. Etapa 1: dHash 64 bits + Hamming.
+// Etapa 2: preproceso del título (RGB, 48px, [-1,1], NCHW) + CTC greedy +
+// fuzzy bilingüe ES/EN. Etapa 3: votación multi-frame.
+// El OCR ONNX en sí vive en scanner.worker.ts; aquí solo va el preproceso
+// y la decodificación, que no necesitan WASM.
+import { fuzzyTitleScore, levenshtein, normalizeText } from '../core/normalize';
+import type { ArtHashEntry, HashMatch, RgbImage, TitleTensor } from './types';
+
+/** Marco guía de la carta: 59x86 mm (specs §4.1). */
+export const FRAME_ASPECT_W = 59;
+export const FRAME_ASPECT_H = 86;
+
+/** ROI del título sobre el marco: top 6.2%, height 7.2%, left 9.0%, width 72.0%. */
+export const TITLE_ROI = { top: 0.062, height: 0.072, left: 0.09, width: 0.72 } as const;
+/** ROI del arte sobre el marco: top 21.8%, height 44.6%, left 13.8%, width 72.4%.
+ *  Debe coincidir con image_url_cropped de YGOPRODeck, sin el borde del arte. */
+export const ART_ROI = { top: 0.218, height: 0.446, left: 0.138, width: 0.724 } as const;
+
+/** Altura fija del título para PP-OCRv4_rec (specs §4.3). */
+export const TITLE_HEIGHT_PX = 48;
+
+/** Umbral de desenfoque: varianza del Laplaciano por debajo => frame borroso. */
+export const MIN_LAPLACIAN_VARIANCE = 25;
+/** Umbral de glare: % de píxeles quemados (R,G,B > 245) por encima => reflejo. */
+export const MAX_GLARE_PCT = 5;
+/** Canal quemado: un píxel con R, G y B por encima se cuenta como glare. */
+export const GLARE_CHANNEL = 245;
+
+/** Hash directo a votación: Top 1 con distancia baja y ventaja clara sobre Top 2. */
+export const HASH_DIRECT_MAX_DISTANCE = 8;
+export const HASH_DIRECT_MIN_MARGIN = 4;
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RoiFractions {
+  top: number;
+  height: number;
+  left: number;
+  width: number;
+}
+
+/** Recorta un ROI (fracciones sobre un rectángulo) a píxeles enteros. */
+export function roiToPixels(frame: Rect, roi: RoiFractions): Rect {
+  return {
+    x: Math.round(frame.x + frame.width * roi.left),
+    y: Math.round(frame.y + frame.height * roi.top),
+    width: Math.max(1, Math.round(frame.width * roi.width)),
+    height: Math.max(1, Math.round(frame.height * roi.height)),
+  };
+}
+
+/**
+ * Mapeo object-cover: el rectángulo del marco guía, medido en coordenadas
+ * del elemento <video> (CSS px), a píxeles reales del vídeo
+ * (video.videoWidth / video.videoHeight), compensando el recorte de
+ * object-cover (specs §4.1).
+ */
+export function mapObjectCoverRect(
+  videoWidth: number,
+  videoHeight: number,
+  elementWidth: number,
+  elementHeight: number,
+  frameInElement: Rect,
+): Rect {
+  const scale = Math.max(elementWidth / videoWidth, elementHeight / videoHeight);
+  const shownW = videoWidth * scale;
+  const shownH = videoHeight * scale;
+  const offsetX = (elementWidth - shownW) / 2;
+  const offsetY = (elementHeight - shownH) / 2;
+  return {
+    x: Math.max(0, (frameInElement.x - offsetX) / scale),
+    y: Math.max(0, (frameInElement.y - offsetY) / scale),
+    width: Math.min(videoWidth, frameInElement.width / scale),
+    height: Math.min(videoHeight, frameInElement.height / scale),
+  };
+}
+
+function grayAt(image: RgbImage, x: number, y: number): number {
+  const p = (y * image.width + x) * 4;
+  return (
+    0.299 * (image.data[p] ?? 0) +
+    0.587 * (image.data[p + 1] ?? 0) +
+    0.114 * (image.data[p + 2] ?? 0)
+  );
+}
+
+/** Varianza del Laplaciano (kernel 3x3) sobre la imagen en gris: 0 = plano. */
+export function laplacianVariance(image: RgbImage): number {
+  const { width, height } = image;
+  if (width < 3 || height < 3) return 0;
+  let n = 0;
+  let sum = 0;
+  let sumSq = 0;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const lap =
+        4 * grayAt(image, x, y) -
+        grayAt(image, x - 1, y) -
+        grayAt(image, x + 1, y) -
+        grayAt(image, x, y - 1) -
+        grayAt(image, x, y + 1);
+      n++;
+      sum += lap;
+      sumSq += lap * lap;
+    }
+  }
+  if (n === 0) return 0;
+  const mean = sum / n;
+  return Math.max(0, sumSq / n - mean * mean);
+}
+
+/** % de píxeles con R, G y B por encima de GLARE_CHANNEL (reflejo especular). */
+export function glarePercent(image: RgbImage): number {
+  const total = image.width * image.height;
+  if (total === 0) return 0;
+  let burned = 0;
+  for (let i = 0; i < image.data.length; i += 4) {
+    if (
+      (image.data[i] ?? 0) > GLARE_CHANNEL &&
+      (image.data[i + 1] ?? 0) > GLARE_CHANNEL &&
+      (image.data[i + 2] ?? 0) > GLARE_CHANNEL
+    ) {
+      burned++;
+    }
+  }
+  return (burned / total) * 100;
+}
+
+export interface QualityResult {
+  laplacianVariance: number;
+  glarePct: number;
+  sharp: boolean;
+  glare: boolean;
+  /** Frame válido para votar: nítido y sin reflejo. */
+  valid: boolean;
+}
+
+export function evaluateQuality(image: RgbImage): QualityResult {
+  const variance = laplacianVariance(image);
+  const glare = glarePercent(image);
+  const sharp = variance >= MIN_LAPLACIAN_VARIANCE;
+  const hasGlare = glare > MAX_GLARE_PCT;
+  return {
+    laplacianVariance: variance,
+    glarePct: glare,
+    sharp,
+    glare: hasGlare,
+    valid: sharp && !hasGlare,
+  };
+}
+
+// --- Etapa 1: dHash 64 bits -------------------------------------------------
+// El hash se calcula sobre una rejilla 9x8 en gris: el bit i (fila y,
+// columna x) es 1 si el píxel de la derecha es más claro que el de la
+// izquierda. ml/build_art_hashes.py usa exactamente el mismo algoritmo
+// (promedio por celda + comparación horizontal, orden fila por fila), por
+// eso ambas partes deben cambiar juntas si esto cambia.
+
+function downscaleGray9x8(image: RgbImage): number[] {
+  // Promedio por celda con pesos por área de solape exacta (filtro BOX),
+  // igual que PIL Image.resize((9, 8), Image.BOX) en ml/build_art_hashes.py.
+  const out = new Array<number>(72).fill(0);
+  const cellW = image.width / 9;
+  const cellH = image.height / 8;
+  for (let cy = 0; cy < 8; cy++) {
+    for (let cx = 0; cx < 9; cx++) {
+      const x0 = cx * cellW;
+      const x1 = (cx + 1) * cellW;
+      const y0 = cy * cellH;
+      const y1 = (cy + 1) * cellH;
+      let sum = 0;
+      let weight = 0;
+      for (let y = Math.floor(y0); y < Math.ceil(y1) && y < image.height; y++) {
+        const wy = Math.min(y + 1, y1) - Math.max(y, y0);
+        if (wy <= 0) continue;
+        for (let x = Math.floor(x0); x < Math.ceil(x1) && x < image.width; x++) {
+          const wx = Math.min(x + 1, x1) - Math.max(x, x0);
+          if (wx <= 0) continue;
+          const w = wx * wy;
+          sum += grayAt(image, x, y) * w;
+          weight += w;
+        }
+      }
+      // Redondeo a entero como PIL (que devuelve grises enteros): sin él,
+      // errores de coma flotante (~255.00000000000003 vs 255) invertirían
+      // comparaciones entre celdas nominalmente iguales.
+      out[cy * 9 + cx] = weight > 0 ? Math.round(sum / weight) : 0;
+    }
+  }
+  return out;
+}
+
+/** dHash de 64 bits del arte (bigint, bit i = fila*(8) + columna). */
+export function computeArtHash(image: RgbImage): bigint {
+  const gray = downscaleGray9x8(image);
+  let hash = 0n;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const left = gray[y * 9 + x] ?? 0;
+      const right = gray[y * 9 + x + 1] ?? 0;
+      if (right > left) hash |= 1n << BigInt(y * 8 + x);
+    }
+  }
+  return hash;
+}
+
+/** Distancia de Hamming entre dos hashes de 64 bits (XOR + popcount). */
+export function hammingDistance(a: bigint, b: bigint): number {
+  let v = a ^ b;
+  let count = 0;
+  while (v !== 0n) {
+    count += Number(v & 1n);
+    v >>= 1n;
+  }
+  return count;
+}
+
+/** Top-K por distancia de Hamming ascendente. */
+export function findTopKHashes(
+  query: bigint,
+  gallery: BigUint64Array,
+  index: readonly ArtHashEntry[],
+  topK = 3,
+): HashMatch[] {
+  const count = Math.min(index.length, gallery.length);
+  const scored: HashMatch[] = [];
+  for (let i = 0; i < count; i++) {
+    const entry = index[i]!;
+    const dist = hammingDistance(query, gallery[i]!);
+    scored.push({
+      imageId: entry.imageId,
+      cardId: entry.cardId,
+      name: entry.name,
+      hamming: dist,
+      score: Math.max(0, 1 - dist / 64),
+    });
+  }
+  scored.sort((a, b) => a.hamming - b.hamming || a.name.localeCompare(b.name));
+  return scored.slice(0, topK);
+}
+
+/** ¿El Top 1 pasa directo a votación sin invocar ONNX? (specs §4.2) */
+export function isHashConfident(top: readonly HashMatch[]): boolean {
+  const first = top[0];
+  if (!first) return false;
+  if (first.hamming > HASH_DIRECT_MAX_DISTANCE) return false;
+  const second = top[1];
+  if (second && first.hamming + HASH_DIRECT_MIN_MARGIN > second.hamming) return false;
+  return true;
+}
+
+// --- Etapa 2: preproceso del título + CTC greedy ---------------------------
+// VERIFICADO contra el modelo real (PaddleOCR release/2.8, latin_PP-OCRv3_rec):
+// el modelo latino de la era v4 es el v3 rec — `latin_PP-OCRv4_rec` NO existe
+// oficialmente (ver public/ml/README.md). Entrada BGR (cv2.imread, sin
+// conversión a RGB en inferencia): el canvas del navegador es RGB, así que
+// aquí se permutan R<->B. Sin binarizar, altura 48px manteniendo aspect
+// ratio, normalización a [-1, 1] ((v / 255 - 0.5) / 0.5), layout NCHW
+// [1, 3, 48, W]. Salida del modelo: softmax [1, T, numClasses], T = W/8,
+// blank CTC = índice 0, numClasses = len(dict) + 2 (blank + espacio extra).
+// El worker falla con mensaje claro si el modelo no está instalado; el
+// pipeline sigue funcionando en modo solo-hash sin el modelo.
+
+/** Redimensiona el título a 48px de alto (aspect ratio), permuta RGB->BGR y normaliza a [-1, 1] NCHW. */
+export function preprocessTitle(image: RgbImage): TitleTensor {
+  const height = TITLE_HEIGHT_PX;
+  const width = Math.max(1, Math.round((image.width * height) / Math.max(1, image.height)));
+  const data = new Float32Array(3 * height * width);
+  const area = height * width;
+  for (let y = 0; y < height; y++) {
+    const srcY = Math.min(image.height - 1, Math.floor((y * image.height) / height));
+    for (let x = 0; x < width; x++) {
+      const srcX = Math.min(image.width - 1, Math.floor((x * image.width) / width));
+      const p = (srcY * image.width + srcX) * 4;
+      const i = y * width + x;
+      // Canal 0 = B, canal 1 = G, canal 2 = R (modelo entrenado en BGR).
+      data[i] = ((image.data[p + 2] ?? 0) / 127.5 - 1) as number;
+      data[area + i] = ((image.data[p + 1] ?? 0) / 127.5 - 1) as number;
+      data[2 * area + i] = ((image.data[p] ?? 0) / 127.5 - 1) as number;
+    }
+  }
+  return { data, width, height };
+}
+
+/**
+ * Decodificador CTC greedy: argmax por paso de tiempo, colapsa repeticiones
+ * y elimina el blank (índice 0). `logits` es [seqLen, numClasses] aplanado.
+ */
+export function ctcGreedyDecode(
+  logits: Float32Array,
+  seqLen: number,
+  numClasses: number,
+  dict: readonly string[],
+): string {
+  let out = '';
+  let prev = -1;
+  for (let t = 0; t < seqLen; t++) {
+    let best = 0;
+    let bestVal = -Infinity;
+    for (let c = 0; c < numClasses; c++) {
+      const v = logits[t * numClasses + c] ?? -Infinity;
+      if (v > bestVal) {
+        bestVal = v;
+        best = c;
+      }
+    }
+    if (best !== 0 && best !== prev) {
+      out += dict[best - 1] ?? '';
+    }
+    prev = best;
+  }
+  return out;
+}
+
+// --- Etapa 2 (cont.): fuzzy bilingüe ES/EN ---------------------------------
+
+export interface FuzzyTitleMatch {
+  cardId: string;
+  name: string;
+  score: number;
+}
+
+export interface FuzzyTitleEntry {
+  cardId: string;
+  name: string;
+  /** Nombre normalizado en inglés (name_en). */
+  normalizedEn: string;
+  /** Nombre normalizado en español (name_es), si existe. */
+  normalizedEs?: string;
+}
+
+/** Cruza un texto OCR contra el índice normalizado ES/EN (trigramas + Levenshtein). */
+export function matchTitleFuzzy(
+  ocrText: string,
+  entries: readonly FuzzyTitleEntry[],
+  limit = 3,
+): FuzzyTitleMatch[] {
+  const queryNorm = normalizeText(ocrText);
+  if (!queryNorm) return [];
+  const scored: FuzzyTitleMatch[] = [];
+  for (const entry of entries) {
+    let best = fuzzyTitleScore(queryNorm, entry.normalizedEn);
+    if (entry.normalizedEs) {
+      best = Math.max(best, fuzzyTitleScore(queryNorm, entry.normalizedEs));
+    }
+    // El Levenshtein puro ayuda con errores de 1-2 caracteres del OCR.
+    const lev = Math.max(
+      0,
+      1 - levenshtein(queryNorm, entry.normalizedEn) / Math.max(queryNorm.length, entry.normalizedEn.length),
+    );
+    best = Math.max(best, lev);
+    if (best >= 0.3) {
+      scored.push({ cardId: entry.cardId, name: entry.name, score: Number(best.toFixed(4)) });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  return scored.slice(0, limit);
+}
+
+// --- Fusión de señales (specs §4.3) ----------------------------------------
+
+/**
+ * Si el pHash (Top 10) y el OCR coinciden en card_id, la confianza sube al
+ * máximo. Devuelve el card_id fusionado o null si no hay coincidencia.
+ */
+export function fuseHashAndOcr(
+  hashTop: readonly HashMatch[],
+  ocrCardId: number | null,
+): { cardId: number; confidence: number } | null {
+  if (ocrCardId === null) return null;
+  const hit = hashTop.find((m) => m.cardId === ocrCardId);
+  if (!hit) return null;
+  return { cardId: ocrCardId, confidence: 1 };
+}
+
+// --- Etapa 3: votación multi-frame ------------------------------------------
+
+export interface VoteCandidate {
+  cardId: number;
+  name: string;
+}
+
+/** Votación sobre los últimos 5 frames válidos: gana con >= 3 votos. */
+export class MultiFrameVoter {
+  private readonly window: VoteCandidate[] = [];
+
+  push(candidate: VoteCandidate): void {
+    this.window.push(candidate);
+    if (this.window.length > 5) this.window.shift();
+  }
+
+  get size(): number {
+    return this.window.length;
+  }
+
+  winner(): (VoteCandidate & { votes: number }) | null {
+    const counts = new Map<number, { name: string; votes: number }>();
+    for (const c of this.window) {
+      const cur = counts.get(c.cardId) ?? { name: c.name, votes: 0 };
+      cur.votes++;
+      counts.set(c.cardId, cur);
+    }
+    let best: (VoteCandidate & { votes: number }) | null = null;
+    for (const [cardId, v] of counts) {
+      if (!best || v.votes > best.votes) {
+        best = { cardId, name: v.name, votes: v.votes };
+      }
+    }
+    return best && best.votes >= 3 ? best : null;
+  }
+
+  reset(): void {
+    this.window.length = 0;
+  }
+}
+
+// --- Interfaz desacoplada (testeable sin WASM) ------------------------------
+
+/** Galería de hashes cargada en local (public/ml/, flujo local del usuario). */
+export interface HashGallery {
+  hashes: BigUint64Array;
+  entries: ArtHashEntry[];
+}
+
+/**
+ * Carga la galería de hashes. Los assets viven en local en la máquina del
+ * usuario (no están en el repo a propósito); si faltan, devuelve null y el
+ * llamador debe avisar con mensaje claro, no romper la app.
+ */
+export async function loadHashGallery(base = '/ml/'): Promise<HashGallery | null> {
+  try {
+    const [binRes, idxRes] = await Promise.all([
+      fetch(`${base}art_hashes.bin`),
+      fetch(`${base}art_hash_index.json`),
+    ]);
+    if (!binRes.ok || !idxRes.ok) return null;
+    const buf = await binRes.arrayBuffer();
+    const raw = (await idxRes.json()) as { image_id: number; card_id: number; name: string }[];
+    const hashes = new BigUint64Array(buf);
+    return {
+      hashes,
+      entries: raw.map((e, i) => ({
+        imageId: e.image_id,
+        cardId: e.card_id,
+        name: e.name,
+        hash: hashes[i] ?? 0n,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface CardScannerPipeline {
+  evaluateQuality(image: RgbImage): QualityResult;
+  computeArtHash(image: RgbImage): bigint;
+  searchArt(hash: bigint, topK?: number): HashMatch[];
+  preprocessTitle(image: RgbImage): TitleTensor;
+  matchTitleFuzzy(ocrText: string, limit?: number): FuzzyTitleMatch[];
+  voter: MultiFrameVoter;
+}
+
+/** Implementación del pipeline con una galería de hashes y un índice fuzzy opcionales. */
+export class HybridScannerPipeline implements CardScannerPipeline {
+  readonly voter = new MultiFrameVoter();
+
+  constructor(
+    private readonly gallery: HashGallery | null,
+    private readonly fuzzyEntries: readonly FuzzyTitleEntry[] = [],
+  ) {}
+
+  evaluateQuality(image: RgbImage): QualityResult {
+    return evaluateQuality(image);
+  }
+
+  computeArtHash(image: RgbImage): bigint {
+    return computeArtHash(image);
+  }
+
+  searchArt(hash: bigint, topK = 3): HashMatch[] {
+    if (!this.gallery) return [];
+    return findTopKHashes(hash, this.gallery.hashes, this.gallery.entries, topK);
+  }
+
+  preprocessTitle(image: RgbImage): TitleTensor {
+    return preprocessTitle(image);
+  }
+
+  matchTitleFuzzy(ocrText: string, limit = 3): FuzzyTitleMatch[] {
+    return matchTitleFuzzy(ocrText, this.fuzzyEntries, limit);
+  }
+}

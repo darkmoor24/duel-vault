@@ -16,13 +16,30 @@ import {
   type DefaultCardZone,
   type FuzzySearchMatch,
 } from '../core/types';
+import { normalizeText } from '../core/normalize';
 import {
   canvasToJpegBlob,
   downscaleImageFile,
   type DownscaledImage,
-} from '../shell/ocrClient';
-import { OnnxCardRecognizer } from './onnxRecognizer';
-import type { CardMatch } from './types';
+} from '../shell/imageUtils';
+import {
+  ART_ROI,
+  TITLE_ROI,
+  HybridScannerPipeline,
+  MultiFrameVoter,
+  computeArtHash,
+  evaluateQuality,
+  fuseHashAndOcr,
+  isHashConfident,
+  loadHashGallery,
+  mapObjectCoverRect,
+  matchTitleFuzzy,
+  preprocessTitle,
+  roiToPixels,
+  type HashGallery,
+} from './pipeline';
+import type { HashMatch, RgbImage } from './types';
+import { TitleOcrClient } from './titleOcrClient';
 
 export interface ScannerDeckContext {
   deckId: string;
@@ -39,6 +56,24 @@ interface CardScannerModalProps {
   onSaved: () => void;
 }
 
+interface ScanState {
+  laplacian: number;
+  glarePct: number;
+  valid: boolean;
+  hashTop: HashMatch[];
+  rawOcr: string;
+  info: string;
+}
+
+const EMPTY_SCAN: ScanState = {
+  laplacian: 0,
+  glarePct: 0,
+  valid: false,
+  hashTop: [],
+  rawOcr: '',
+  info: '',
+};
+
 export function CardScannerModal({
   open,
   deckContext,
@@ -47,11 +82,12 @@ export function CardScannerModal({
 }: CardScannerModalProps) {
   const [thumbBlob, setThumbBlob] = useState<Blob | null>(null);
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
-  const [cropBlob, setCropBlob] = useState<Blob | null>(null);
-  const [topPct, setTopPct] = useState(18);
-  const [heightPct, setHeightPct] = useState(44);
-  const [mlMatches, setMlMatches] = useState<CardMatch[]>([]);
-  const recognizerRef = useRef<OnnxCardRecognizer | null>(null);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [debugMode, setDebugMode] = useState(false);
+  const [scan, setScan] = useState<ScanState>(EMPTY_SCAN);
+  const [galleryState, setGalleryState] = useState<'loading' | 'ready' | 'missing'>('loading');
+  const [ocrState, setOcrState] = useState<'unknown' | 'ready' | 'missing'>('unknown');
+  const [ocrError, setOcrError] = useState('');
 
   const [cardName, setCardName] = useState('');
   const [aliasInput, setAliasInput] = useState('');
@@ -60,8 +96,7 @@ export function CardScannerModal({
   );
   const [quantity, setQuantity] = useState(1);
 
-  const [ocrBusy, setOcrBusy] = useState(false);
-  const [ocrInfo, setOcrInfo] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
   const [matches, setMatches] = useState<FuzzySearchMatch[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<FuzzySearchMatch | null>(null);
   const [matchSummary, setMatchSummary] = useState<CardPhysicalSummary | null>(null);
@@ -73,8 +108,23 @@ export function CardScannerModal({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const artCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const titleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const artDebugRef = useRef<HTMLCanvasElement | null>(null);
+  const titleDebugRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const ocrRef = useRef<TitleOcrClient | null>(null);
+  const pipelineRef = useRef<HybridScannerPipeline | null>(null);
+  const galleryRef = useRef<HashGallery | null>(null);
+  const voterRef = useRef<MultiFrameVoter>(new MultiFrameVoter());
+  const busyRef = useRef(false);
+  const lastOcrAtRef = useRef(0);
+  const confirmedRef = useRef(false);
+  const cameraOnRef = useRef(false);
   const downscaledRef = useRef<DownscaledImage | null>(null);
-  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const thumbUrlRef = useRef<string | null>(null);
 
   const releaseMedia = () => {
@@ -86,19 +136,52 @@ export function CardScannerModal({
     }
     setThumbUrl(null);
     setThumbBlob(null);
-    setCropBlob(null);
   };
 
+  const stopStream = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+  };
+
+  const startStream = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      setCameraOn(true);
+      cameraOnRef.current = true;
+    } catch {
+      setErrorMsg('No se pudo abrir la cámara. Revisa el permiso de cámara del navegador.');
+    }
+  };
+
+  // Reset al abrir/cerrar + cargar galería de hashes en local.
   useEffect(() => {
     if (!open) {
+      stopStream();
+      setCameraOn(false);
+      cameraOnRef.current = false;
+      confirmedRef.current = false;
+      voterRef.current.reset();
+      ocrRef.current?.dispose();
+      ocrRef.current = null;
       releaseMedia();
-      void recognizerRef.current?.dispose();
-      recognizerRef.current = null;
       return;
     }
     setErrorMsg('');
-    setOcrInfo('');
-    setMlMatches([]);
+    setOcrError('');
+    setScan(EMPTY_SCAN);
     setCardName('');
     setAliasInput('');
     setDefaultZone(deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN');
@@ -108,15 +191,39 @@ export function CardScannerModal({
     setMatchSummary(null);
     setUpdateMatchedPhoto(false);
     setCopyChoice('none');
+    confirmedRef.current = false;
+    voterRef.current.reset();
+    setGalleryState('loading');
+    void loadHashGallery().then((g) => {
+      galleryRef.current = g;
+      pipelineRef.current = new HybridScannerPipeline(g);
+      setGalleryState(g ? 'ready' : 'missing');
+    });
     return () => {
+      stopStream();
+      ocrRef.current?.dispose();
+      ocrRef.current = null;
       releaseMedia();
-      void recognizerRef.current?.dispose();
-      recognizerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Live fuzzy match whenever cardName changes (unless exact match already selected)
+  // Reinicio limpio del MediaStream en visibilitychange (specs §4.5).
+  useEffect(() => {
+    if (!open) return;
+    const onVis = () => {
+      if (document.hidden) {
+        stopStream();
+      } else if (cameraOnRef.current && !streamRef.current) {
+        void startStream();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  // Fuzzy en vivo al escribir el nombre (a menos que ya haya coincidencia exacta).
   useEffect(() => {
     if (!open) return;
     if (!cardName.trim()) {
@@ -132,7 +239,7 @@ export function CardScannerModal({
     };
   }, [cardName, open]);
 
-  // Load physical summary whenever user selects a matching card
+  // Resumen físico al seleccionar una carta existente.
   useEffect(() => {
     if (!selectedMatch) {
       setMatchSummary(null);
@@ -151,81 +258,272 @@ export function CardScannerModal({
     };
   }, [selectedMatch]);
 
-  const redrawCrop = async () => {
-    const img = downscaledRef.current;
-    const canvas = cropCanvasRef.current;
-    if (!img || !canvas) return;
-    const sy = Math.round((img.height * topPct) / 100);
-    const sh = Math.max(20, Math.round((img.height * heightPct) / 100));
-    img.drawRegion(canvas, 0, sy, img.width, Math.min(sh, img.height - sy), 480);
-    const blob = await canvasToJpegBlob(canvas, 0.9);
-    setCropBlob(blob);
+  const linkCollectionMatch = async (name: string) => {
+    const hits = await searchCardsFuzzy(name, 4);
+    setMatches(hits);
+    if (hits[0] && hits[0].score >= 0.78) {
+      setSelectedMatch(hits[0]);
+      setCardName(hits[0].name);
+    }
   };
 
-  useEffect(() => {
-    if (downscaledRef.current) {
-      void redrawCrop();
+  const confirmCandidate = async (name: string, how: string) => {
+    if (confirmedRef.current) return;
+    confirmedRef.current = true;
+    setCardName(name);
+    setScan((s) => ({ ...s, info: `Confirmado por ${how}: "${name}"` }));
+    await captureThumbFromVideo();
+    await linkCollectionMatch(name);
+  };
+
+  const captureThumbFromVideo = async () => {
+    const canvas = frameCanvasRef.current;
+    if (!canvas || !canvas.width) return;
+    const out = document.createElement('canvas');
+    const scale = Math.min(1, 420 / canvas.width);
+    out.width = Math.max(1, Math.round(canvas.width * scale));
+    out.height = Math.max(1, Math.round(canvas.height * scale));
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    const blob = await canvasToJpegBlob(out, 0.75);
+    if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
+    const url = URL.createObjectURL(blob);
+    thumbUrlRef.current = url;
+    setThumbBlob(blob);
+    setThumbUrl(url);
+  };
+
+  const getCanvasImage = (canvas: HTMLCanvasElement | null): RgbImage | null => {
+    if (!canvas || !canvas.width || !canvas.height) return null;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return { width: data.width, height: data.height, data: data.data };
+  };
+
+  const drawDebug = () => {
+    const art = artCanvasRef.current;
+    const title = titleCanvasRef.current;
+    const artDbg = artDebugRef.current;
+    const titleDbg = titleDebugRef.current;
+    if (art && artDbg) {
+      artDbg.width = art.width;
+      artDbg.height = art.height;
+      artDbg.getContext('2d')?.drawImage(art, 0, 0);
     }
+    if (title && titleDbg) {
+      titleDbg.width = title.width;
+      titleDbg.height = title.height;
+      titleDbg.getContext('2d')?.drawImage(title, 0, 0);
+    }
+  };
+
+  /** Evalúa un frame ya dibujado en frameCanvas: calidad, hash, OCR y votación. */
+  const processFrameCanvas = async () => {
+    const frameCanvas = frameCanvasRef.current;
+    if (!frameCanvas || !frameCanvas.width) return;
+    const artCanvas = artCanvasRef.current;
+    const titleCanvas = titleCanvasRef.current;
+    if (!artCanvas || !titleCanvas) return;
+
+    const artImage = getCanvasImage(artCanvas);
+    const titleImage = getCanvasImage(titleCanvas);
+    if (!artImage || !titleImage) return;
+
+    const quality = evaluateQuality(artImage);
+    const hash = computeArtHash(artImage);
+    const gallery = galleryRef.current;
+    const hashTop: HashMatch[] = pipelineRef.current
+      ? pipelineRef.current.searchArt(hash, 3)
+      : [];
+    let rawOcr = '';
+    let info = '';
+
+    if (!quality.valid) {
+      if (quality.glare) {
+        info = 'Inclina ligeramente la carta para evitar el reflejo';
+      }
+      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: false, hashTop, rawOcr, info }));
+      drawDebug();
+      return;
+    }
+
+    if (gallery && isHashConfident(hashTop)) {
+      const top = hashTop[0]!;
+      voterRef.current.push({ cardId: top.cardId, name: top.name });
+      const winner = voterRef.current.winner();
+      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info: `Hash: "${top.name}" (${top.hamming})` }));
+      drawDebug();
+      if (winner) {
+        await confirmCandidate(winner.name, 'hash de arte');
+      }
+      return;
+    }
+
+    // Hash con confianza baja/media: OCR quirúrgico del título (throttle 1.5 s).
+    const now = performance.now();
+    if (now - lastOcrAtRef.current >= 1500) {
+      lastOcrAtRef.current = now;
+      try {
+        if (!ocrRef.current) ocrRef.current = new TitleOcrClient();
+        if (!ocrRef.current.ocrAvailable) {
+          await ocrRef.current.init();
+          setOcrState('ready');
+        }
+        const tensor = preprocessTitle(titleImage);
+        const res = await ocrRef.current.recognizeTitle(tensor);
+        rawOcr = res.text;
+        if (rawOcr.trim() && gallery) {
+          const fuzzyEntries = gallery.entries.map((e) => ({
+            cardId: String(e.cardId),
+            name: e.name,
+            normalizedEn: normalizeText(e.name),
+          }));
+          const fuzzy = matchTitleFuzzy(rawOcr, fuzzyEntries, 3);
+          const best = fuzzy[0];
+          if (best && best.score >= 0.6) {
+            const ocrCardId = Number(best.cardId);
+            const fused = fuseHashAndOcr(hashTop, ocrCardId);
+            voterRef.current.push({ cardId: ocrCardId, name: best.name });
+            const winner = voterRef.current.winner();
+            info = fused
+              ? `Hash + OCR coinciden: "${best.name}"`
+              : `OCR: "${rawOcr}" -> "${best.name}"`;
+            setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info }));
+            drawDebug();
+            if (winner) {
+              await confirmCandidate(winner.name, 'OCR + hash');
+            }
+            return;
+          }
+          info = `OCR: "${rawOcr}" (sin coincidencia clara)`;
+        } else if (rawOcr.trim()) {
+          info = `OCR: "${rawOcr}"`;
+          setCardName(rawOcr);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error en OCR';
+        setOcrState('missing');
+        setOcrError(msg);
+        ocrRef.current?.dispose();
+        ocrRef.current = null;
+      }
+    }
+    setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info }));
+    drawDebug();
+  };
+
+  /** Captura un frame del vídeo, recorta arte/título con las ROIs exactas y lo evalúa. */
+  const captureLiveFrame = async () => {
+    const video = videoRef.current;
+    const overlay = overlayRef.current;
+    const frameCanvas = frameCanvasRef.current;
+    const artCanvas = artCanvasRef.current;
+    const titleCanvas = titleCanvasRef.current;
+    if (!video || !overlay || !frameCanvas || !artCanvas || !titleCanvas) return;
+    if (!video.videoWidth || !video.videoHeight) return;
+    if (busyRef.current || confirmedRef.current) return;
+    busyRef.current = true;
+    setScanBusy(true);
+    try {
+      frameCanvas.width = video.videoWidth;
+      frameCanvas.height = video.videoHeight;
+      const fctx = frameCanvas.getContext('2d');
+      if (!fctx) return;
+      fctx.drawImage(video, 0, 0);
+
+      const vRect = video.getBoundingClientRect();
+      const oRect = overlay.getBoundingClientRect();
+      const frameInVideo = mapObjectCoverRect(
+        video.videoWidth,
+        video.videoHeight,
+        vRect.width,
+        vRect.height,
+        { x: oRect.left - vRect.left, y: oRect.top - vRect.top, width: oRect.width, height: oRect.height },
+      );
+      const artRect = roiToPixels(frameInVideo, ART_ROI);
+      const titleRect = roiToPixels(frameInVideo, TITLE_ROI);
+
+      const artW = 128;
+      const artH = Math.max(1, Math.round((artW * artRect.height) / artRect.width));
+      artCanvas.width = artW;
+      artCanvas.height = artH;
+      artCanvas.getContext('2d')?.drawImage(frameCanvas, artRect.x, artRect.y, artRect.width, artRect.height, 0, 0, artW, artH);
+
+      const titleW = Math.max(1, Math.round((48 * titleRect.width) / titleRect.height));
+      titleCanvas.width = titleW;
+      titleCanvas.height = 48;
+      titleCanvas.getContext('2d')?.drawImage(frameCanvas, titleRect.x, titleRect.y, titleRect.width, titleRect.height, 0, 0, titleW, 48);
+
+      await processFrameCanvas();
+    } finally {
+      busyRef.current = false;
+      setScanBusy(false);
+    }
+  };
+
+  // Bucle de cámara: ~300 ms, esperando al frame anterior.
+  useEffect(() => {
+    if (!cameraOn) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (cancelled) return;
+      await captureLiveFrame();
+      if (!cancelled) timer = setTimeout(tick, 300);
+    };
+    timer = setTimeout(tick, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topPct, heightPct]);
+  }, [cameraOn]);
 
   if (!open) return null;
 
-  const handlePhotoPick = async (file: File | undefined) => {
+  /** Prueba de sanidad con archivo: la imagen cargada ES la carta completa. */
+  const handleSanityFile = async (file: File | undefined) => {
     if (!file) return;
     setErrorMsg('');
-    setOcrInfo('');
-    releaseMedia();
+    setOcrError('');
+    confirmedRef.current = false;
+    voterRef.current.reset();
     try {
       const img = await downscaleImageFile(file, 1200);
       downscaledRef.current = img;
+      const frameCanvas = frameCanvasRef.current;
+      const artCanvas = artCanvasRef.current;
+      const titleCanvas = titleCanvasRef.current;
+      if (!frameCanvas || !artCanvas || !titleCanvas) return;
+      img.drawRegion(frameCanvas, 0, 0, img.width, img.height, 1200);
+      const frame = { x: 0, y: 0, width: frameCanvas.width, height: frameCanvas.height };
+      const artRect = roiToPixels(frame, ART_ROI);
+      const titleRect = roiToPixels(frame, TITLE_ROI);
+      const artW = 128;
+      const artH = Math.max(1, Math.round((artW * artRect.height) / artRect.width));
+      artCanvas.width = artW;
+      artCanvas.height = artH;
+      artCanvas.getContext('2d')?.drawImage(frameCanvas, artRect.x, artRect.y, artRect.width, artRect.height, 0, 0, artW, artH);
+      const titleW = Math.max(1, Math.round((48 * titleRect.width) / titleRect.height));
+      titleCanvas.width = titleW;
+      titleCanvas.height = 48;
+      titleCanvas.getContext('2d')?.drawImage(frameCanvas, titleRect.x, titleRect.y, titleRect.width, titleRect.height, 0, 0, titleW, 48);
 
+      // Miniatura JPEG para guardar (mismo flujo que antes).
       const tCanvas = document.createElement('canvas');
       img.drawRegion(tCanvas, 0, 0, img.width, img.height, 420);
       const tBlob = await canvasToJpegBlob(tCanvas, 0.75);
+      if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
       const url = URL.createObjectURL(tBlob);
       thumbUrlRef.current = url;
       setThumbBlob(tBlob);
       setThumbUrl(url);
 
-      // Draw crop after canvas mounts
-      setTimeout(() => {
-        void redrawCrop();
-      }, 20);
+      await processFrameCanvas();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error al procesar foto.');
-    }
-  };
-
-  const handleIdentifyArtwork = async () => {
-    if (!cropBlob) return;
-    setOcrBusy(true);
-    setErrorMsg('');
-    try {
-      if (!recognizerRef.current) {
-        recognizerRef.current = new OnnxCardRecognizer();
-      }
-      const started = performance.now();
-      const top3 = await recognizerRef.current.recognize(cropBlob);
-      const elapsed = Math.round(performance.now() - started);
-      setMlMatches(top3);
-      if (top3[0]) {
-        const pct = Math.max(0, Math.min(100, Math.round(top3[0].score * 100)));
-        setOcrInfo(`IA: "${top3[0].name}" · ${pct}% (${elapsed} ms)`);
-        setCardName(top3[0].name);
-        const hits = await searchCardsFuzzy(top3[0].name, 4);
-        setMatches(hits);
-        if (hits[0] && hits[0].score >= 0.78) {
-          setSelectedMatch(hits[0]);
-          setCardName(hits[0].name);
-        }
-      } else {
-        setOcrInfo(`Sin coincidencias (${elapsed} ms)`);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error ejecutando reconocimiento visual.');
-    } finally {
-      setOcrBusy(false);
     }
   };
 
@@ -311,7 +609,7 @@ export function CardScannerModal({
             <h2 className="font-black text-sm text-white">
               {deckContext ? `Escanear para ${deckContext.deckName} (${deckContext.zone})` : 'Escanear carta'}
             </h2>
-            <p className="text-slate-400">1 foto guarda miniatura y lee el nombre offline</p>
+            <p className="text-slate-400">Cámara en vivo: centra la carta en el marco 59:86</p>
           </div>
           <button
             type="button"
@@ -325,82 +623,150 @@ export function CardScannerModal({
           </button>
         </div>
 
-        <label className="py-2.5 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
+        {/* Cámara en vivo + marco guía 59:86 */}
+        <div className="relative w-full bg-black rounded-xl overflow-hidden border border-zinc-800">
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            playsInline
+            className="w-full aspect-video object-cover bg-black"
+          />
+          <div
+            ref={overlayRef}
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border-2 border-emerald-400/90 rounded-md pointer-events-none"
+            style={{ aspectRatio: '59 / 86', height: '86%' }}
+          />
+          {!cameraOn && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+              <button
+                type="button"
+                onClick={() => void startStream()}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center gap-2"
+              >
+                <CameraIcon className="w-4 h-4 text-white" />
+                Activar cámara en vivo
+              </button>
+            </div>
+          )}
+        </div>
+        {cameraOn && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                stopStream();
+                setCameraOn(false);
+                cameraOnRef.current = false;
+              }}
+              className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
+            >
+              Apagar cámara
+            </button>
+            {confirmedRef.current && (
+              <button
+                type="button"
+                onClick={() => {
+                  confirmedRef.current = false;
+                  voterRef.current.reset();
+                  setScan(EMPTY_SCAN);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
+              >
+                Seguir escaneando
+              </button>
+            )}
+            <span className="text-zinc-500">{scanBusy ? 'Analizando…' : ''}</span>
+          </div>
+        )}
+
+        {galleryState === 'missing' && (
+          <p className="text-amber-400">
+            Galería de hashes no instalada en local (public/ml/art_hashes.bin). El escáner solo podrá usar OCR del título y el nombre manual.
+          </p>
+        )}
+        {ocrState === 'missing' && ocrError && (
+          <p className="text-amber-400">{ocrError}</p>
+        )}
+        {scan.glarePct > 5 && (
+          <p className="text-amber-300 font-medium">
+            Inclina ligeramente la carta para evitar el reflejo
+          </p>
+        )}
+        {scan.info && <p className="text-zinc-400">{scan.info}</p>}
+
+        {/* Top 3 por hash (1 toque) */}
+        {scan.hashTop.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {scan.hashTop.map((m) => (
+              <button
+                key={`${m.imageId}-${m.cardId}`}
+                type="button"
+                onClick={() => {
+                  setCardName(m.name);
+                  void linkCollectionMatch(m.name);
+                }}
+                className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
+              >
+                {m.name} (Hamming {m.hamming})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Prueba de sanidad por archivo */}
+        <label className="py-2 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
           <CameraIcon className="w-4 h-4 text-cyan-300" />
-          <span>{thumbUrl ? 'Tomar otra foto' : 'Tomar 1 foto de la carta'}</span>
+          <span>Probar con una foto (prueba de sanidad)</span>
           <input
             type="file"
             accept="image/*"
-            capture="environment"
             className="hidden"
             onChange={(e) => {
-              void handlePhotoPick(e.target.files?.[0]);
+              void handleSanityFile(e.target.files?.[0]);
               e.target.value = '';
             }}
           />
         </label>
 
         {thumbUrl && (
-          <div className="grid grid-cols-12 gap-2.5 items-start bg-zinc-950/60 border border-zinc-800 rounded-xl p-2.5">
-            <img
-              src={thumbUrl}
-              alt="Captura"
-              className="col-span-4 w-full rounded-lg border border-zinc-700"
-            />
-            <div className="col-span-8 flex flex-col gap-2">
-              <canvas ref={cropCanvasRef} className="w-full rounded border border-zinc-700 bg-black" />
-              <div className="grid grid-cols-2 gap-1.5 text-zinc-400">
-                <label>
-                  Y: {topPct}%
-                  <input
-                    type="range"
-                    min={0}
-                    max={40}
-                    value={topPct}
-                    onChange={(e) => setTopPct(Number(e.target.value))}
-                    className="w-full"
-                  />
-                </label>
-                <label>
-                  Alto: {heightPct}%
-                  <input
-                    type="range"
-                    min={15}
-                    max={65}
-                    value={heightPct}
-                    onChange={(e) => setHeightPct(Number(e.target.value))}
-                    className="w-full"
-                  />
-                </label>
+          <img src={thumbUrl} alt="Captura" className="w-24 rounded-lg border border-zinc-700" />
+        )}
+
+        {/* Modo Debug */}
+        <label className="flex items-center gap-2 text-zinc-300 font-semibold">
+          <input
+            type="checkbox"
+            checked={debugMode}
+            onChange={(e) => setDebugMode(e.target.checked)}
+          />
+          Modo debug
+        </label>
+        {debugMode && (
+          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 flex flex-col gap-2 text-zinc-300">
+            <div className="flex gap-2 items-start">
+              <div>
+                <p>Arte (recorte exacto)</p>
+                <canvas ref={artDebugRef} className="rounded border border-zinc-700 bg-black max-w-full" />
               </div>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  onClick={handleIdentifyArtwork}
-                  disabled={ocrBusy}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 disabled:opacity-40 text-white font-semibold"
-                >
-                  {ocrBusy ? 'Analizando arte...' : 'Identificar carta (IA)'}
-                </button>
+              <div>
+                <p>Título (48px)</p>
+                <canvas ref={titleDebugRef} className="rounded border border-zinc-700 bg-black max-w-full" />
               </div>
             </div>
+            <p>Varianza Laplaciano: {scan.laplacian.toFixed(1)} (mín. 25) · Glare: {scan.glarePct.toFixed(1)}% (máx. 5%) · Válido: {scan.valid ? 'sí' : 'no'}</p>
+            <p>
+              Top 3 pHash:{' '}
+              {scan.hashTop.map((m) => `${m.name} (${m.hamming})`).join(' · ') || 'sin galería'}
+            </p>
+            <p>Texto crudo OCR: {scan.rawOcr || '(vacío)'}</p>
           </div>
         )}
 
-        {ocrInfo && <p className="text-zinc-400">{ocrInfo}</p>}
-        {mlMatches.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {mlMatches.map((m) => (
-              <button
-                key={`${m.imageId}-${m.cardId}`}
-                type="button"
-                onClick={() => setCardName(m.name)}
-                className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
-              >
-                {m.name} ({Math.max(0, Math.min(100, Math.round(m.score * 100)))}%)
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Canvases ocultos de trabajo */}
+        <canvas ref={frameCanvasRef} className="hidden" />
+        <canvas ref={artCanvasRef} className="hidden" />
+        <canvas ref={titleCanvasRef} className="hidden" />
 
         {/* Editable Name */}
         <div className="flex flex-col gap-1.5">

@@ -4,12 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "setup:ocr": "node scripts/copy-ocr-assets.mjs",
     "setup:ml": "node scripts/copy-ml-assets.mjs",
     "setup:icons": "node scripts/generate-icons.mjs",
-    "predev": "npm run setup:ocr && npm run setup:ml",
+    "predev": "npm run setup:ml",
     "dev": "vite --host",
-    "prebuild": "npm run setup:ocr && npm run setup:ml",
+    "prebuild": "npm run setup:ml",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
@@ -19,11 +18,9 @@
     "idb": "^8.0.0",
     "onnxruntime-web": "^1.31.1",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tesseract.js": "^5.1.1"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@tesseract.js-data/eng": "^1.0.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",

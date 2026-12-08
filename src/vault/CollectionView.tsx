@@ -12,7 +12,7 @@ import { BINDER_LOCATION, type DefaultCardZone } from '../core/types';
 import { CardScannerModal } from '../scanner/CardScannerModal';
 import { AppTopBar } from '../shell/AppTopBar';
 import { CameraIcon, PlusIcon } from '../shell/Icons';
-import { canvasToJpegBlob, downscaleImageFile } from '../shell/ocrClient';
+import { canvasToJpegBlob, downscaleImageFile } from '../shell/imageUtils';
 import { CollectionCardModal } from './CollectionCardModal';
 import { CardThumb } from './CardThumb';
 

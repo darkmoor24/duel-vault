@@ -1,0 +1,72 @@
+// Cliente del worker OCR del título. El worker se inicializa bajo demanda;
+// si el modelo/dict no están instalados en local, init() rechaza con el
+// mensaje claro del worker y el llamador debe seguir en modo solo-hash.
+import type { OcrTitleResult, TitleTensor } from './types';
+
+export class TitleOcrClient {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private pending = new Map<
+    number,
+    { resolve: (val: OcrTitleResult) => void; reject: (err: Error) => void }
+  >();
+  /** true solo después de un init() exitoso. */
+  ocrAvailable = false;
+
+  private getWorker(): Worker {
+    if (!this.worker) {
+      this.worker = new Worker(new URL('./scanner.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      this.worker.onmessage = (
+        ev: MessageEvent<{ id: number; ok: boolean; text?: string; error?: string }>,
+      ) => {
+        const entry = this.pending.get(ev.data.id);
+        if (!entry) return;
+        this.pending.delete(ev.data.id);
+        if (ev.data.ok) {
+          entry.resolve({ text: ev.data.text ?? '', elapsedMs: 0 });
+        } else {
+          entry.reject(new Error(ev.data.error ?? 'Error en OCR del título'));
+        }
+      };
+    }
+    return this.worker;
+  }
+
+  async init(): Promise<void> {
+    const worker = this.getWorker();
+    const id = this.nextId++;
+    await new Promise<OcrTitleResult>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      worker.postMessage({ id, type: 'init' });
+    });
+    this.ocrAvailable = true;
+  }
+
+  /** Envía el tensor ya preprocesado; su ArrayBuffer se transfiere al worker. */
+  async recognizeTitle(tensor: TitleTensor): Promise<OcrTitleResult> {
+    const worker = this.getWorker();
+    const id = this.nextId++;
+    const started = performance.now();
+    const res = await new Promise<OcrTitleResult>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      const buffer = tensor.data.buffer.slice(
+        tensor.data.byteOffset,
+        tensor.data.byteOffset + tensor.data.byteLength,
+      ) as ArrayBuffer;
+      worker.postMessage(
+        { id, type: 'recognize', title: { buffer, width: tensor.width, height: tensor.height } },
+        [buffer],
+      );
+    });
+    return { ...res, elapsedMs: Math.round(performance.now() - started) };
+  }
+
+  dispose(): void {
+    this.worker?.terminate();
+    this.worker = null;
+    this.pending.clear();
+    this.ocrAvailable = false;
+  }
+}

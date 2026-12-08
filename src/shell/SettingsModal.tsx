@@ -389,13 +389,12 @@ export function SettingsModal({
               </button>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Duel Vault v2 es una herramienta independiente para juegos de cartas coleccionables
-              (TCG). No está afiliada, patrocinada ni respaldada por ningún editor oficial. Todas las
+              Duel Vault v2 es una herramienta independiente para juegos de cartas coleccionables.
+              No está afiliada, patrocinada ni respaldada por ningún editor oficial. Todas las
               fotos y audios cargados pertenecen al usuario.
             </p>
             <p className="text-[11px] text-slate-400 leading-relaxed border-t border-zinc-800 pt-2.5">
-              Licencias de terceros: Tesseract.js y tessdata (Licencia Apache 2.0) y componentes de
-              código abierto bajo Licencia MIT.
+              Licencias de terceros: componentes de código abierto bajo Licencia MIT.
             </p>
           </div>
         </div>

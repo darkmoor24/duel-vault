@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Genera public/ml/art_hashes.bin + art_hash_index.json (dHash 64 bits).
+
+Trabaja UNICAMENTE contra el dataset LOCAL del usuario (las +13k imagenes
+recortadas y el volcado local de cardinfo de YGOPRODeck). NO descarga nada:
+ni imagenes ni cardinfo. El dataset local no esta en el repo a proposito y
+tampoco lo estaran estos archivos generados (son grandes y se regeneran).
+
+Entradas (locales, flujo existente del usuario):
+  --images-dir  Directorio con las imagenes ya recortadas
+                (image_url_cropped): <image_id>.jpg/.png/.jpeg
+  --cardinfo    Volcado JSON local de YGOPRODeck cardinfo.php con forma
+                {"data": [{"id": <card_id>, "name": ..., "card_images":
+                [{"id": <image_id>, "image_url_cropped": ...}]}]}
+                Solo se usa para mapear image_id -> (card_id, name).
+
+Salidas (mismo orden en ambos archivos):
+  --out-bin     Binario plano de uint64 little-endian (BigUint64Array en TS)
+  --out-index   JSON [{image_id, card_id, name}]
+
+Algoritmo (debe coincidir BIT A BIT con computeArtHash en
+src/scanner/pipeline.ts; si cambia aqui, cambia alli):
+  1. Gris, resize a 9x8 con filtro BOX (promedio por celda).
+  2. Bit i (fila y, columna x, i = y*8+x) = 1 si el pixel de la derecha
+     es mas claro que el de la izquierda.
+
+Notas de correspondencia con la camara (specs 4.1/4.2/5.2):
+  - La ROI de arte de la camara es top 21.8%, height 44.6%, left 13.8%,
+    width 72.4% sobre el marco 59:86, sin el borde gris/dorado del arte.
+  - image_url_cropped YA es solo el arte, sin marco ni texto, asi que no
+    se recorta de nuevo: el hash se calcula sobre la imagen recortada tal
+    cual. Ojo: el cropped de YGOPRODeck es cuadrado (624x624) mientras la
+    ROI de camara es ~1.11:1; el dHash redimensiona ambas a 9x8, asi que la
+    diferencia de aspecto se absorbe y la distancia de Hamming para la
+    misma carta queda baja, pero no esperes distancia exactamente 0.
+  - Algunas cartas no tienen image_url_cropped en la API: esas imagenes
+    simplemente no estan en el dataset local y se saltan (se avisa).
+
+Uso:
+  python3 ml/build_art_hashes.py \
+    --images-dir ml/dataset/cropped \
+    --cardinfo ml/dataset/cardinfo.json \
+    --out-bin public/ml/art_hashes.bin \
+    --out-index public/ml/art_hash_index.json
+
+Requiere: Pillow (pip install pillow).
+"""
+
+import argparse
+import json
+import struct
+import sys
+from pathlib import Path
+
+try:
+    from PIL import Image
+except ImportError:
+    print("Falta Pillow: pip install pillow", file=sys.stderr)
+    raise SystemExit(1)
+
+EXTENSIONS = (".jpg", ".jpeg", ".png")
+
+
+def dhash_64(path: Path) -> int:
+    """dHash de 64 bits, mismo algoritmo que src/scanner/pipeline.ts."""
+    with Image.open(path) as im:
+        gray = im.convert("L").resize((9, 8), Image.BOX)
+        pixels = list(gray.getdata())
+    h = 0
+    for y in range(8):
+        for x in range(8):
+            left = pixels[y * 9 + x]
+            right = pixels[y * 9 + x + 1]
+            if right > left:
+                h |= 1 << (y * 8 + x)
+    return h
+
+
+def find_local_image(images_dir: Path, image_id: int) -> Path | None:
+    for ext in EXTENSIONS:
+        candidate = images_dir / f"{image_id}{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--images-dir", default="ml/dataset/cropped")
+    parser.add_argument("--cardinfo", default="ml/dataset/cardinfo.json")
+    parser.add_argument("--out-bin", default="public/ml/art_hashes.bin")
+    parser.add_argument("--out-index", default="public/ml/art_hash_index.json")
+    parser.add_argument("--limit", type=int, default=0, help="0 = sin limite (pruebas)")
+    args = parser.parse_args()
+
+    images_dir = Path(args.images_dir)
+    cardinfo_path = Path(args.cardinfo)
+    if not images_dir.is_dir():
+        print(f"No existe el dataset local: {images_dir}", file=sys.stderr)
+        print("Este script no descarga imagenes; usa tu flujo local existente.", file=sys.stderr)
+        return 1
+    if not cardinfo_path.is_file():
+        print(f"No existe el volcado local de cardinfo: {cardinfo_path}", file=sys.stderr)
+        return 1
+
+    with cardinfo_path.open(encoding="utf-8") as fh:
+        cardinfo = json.load(fh)
+    cards = cardinfo.get("data", cardinfo if isinstance(cardinfo, list) else [])
+
+    entries = []
+    hashes = []
+    missing = 0
+    for card in cards:
+        card_id = card.get("id")
+        name = card.get("name", "")
+        for img in card.get("card_images", []) or []:
+            image_id = img.get("id")
+            if image_id is None:
+                continue
+            local = find_local_image(images_dir, int(image_id))
+            if local is None:
+                # Sin image_url_cropped (o sin archivo local): se salta.
+                missing += 1
+                continue
+            try:
+                h = dhash_64(local)
+            except Exception as exc:  # imagen corrupta: saltar, no abortar
+                print(f"Aviso: no se pudo hashear {local}: {exc}", file=sys.stderr)
+                missing += 1
+                continue
+            hashes.append(h)
+            entries.append({"image_id": int(image_id), "card_id": int(card_id), "name": name})
+            if args.limit and len(entries) >= args.limit:
+                break
+        if args.limit and len(entries) >= args.limit:
+            break
+
+    out_bin = Path(args.out_bin)
+    out_index = Path(args.out_index)
+    out_bin.parent.mkdir(parents=True, exist_ok=True)
+    out_index.parent.mkdir(parents=True, exist_ok=True)
+    with out_bin.open("wb") as fh:
+        for h in hashes:
+            fh.write(struct.pack("<Q", h))
+    with out_index.open("w", encoding="utf-8") as fh:
+        json.dump(entries, fh, ensure_ascii=False, indent=1)
+
+    print(f"{len(entries)} hashes -> {out_bin} ({out_bin.stat().st_size} bytes) + {out_index}")
+    if missing:
+        print(f"{missing} imagenes sin archivo local (sin cropped o no descargadas): saltadas.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

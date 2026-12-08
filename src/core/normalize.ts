@@ -39,7 +39,7 @@ export function normalizeAliases(
   return { aliases: cleanAliases, normalizedAliases: cleanNorms };
 }
 
-function levenshtein(a: string, b: string): number {
+export function levenshtein(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
   if (m === 0) return n;
@@ -128,6 +128,39 @@ export function fuzzySearchCards(
 
   matches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   return matches.slice(0, limit);
+}
+
+/** Trigramas de caracteres (con padding) para fuzzy bilingüe ES/EN del escáner. */
+export function trigrams(text: string): Set<string> {
+  const padded = `  ${text} `;
+  const out = new Set<string>();
+  for (let i = 0; i + 3 <= padded.length; i++) {
+    out.add(padded.slice(i, i + 3));
+  }
+  return out;
+}
+
+/** Similitud de Jaccard sobre trigramas: 1 = idénticos, 0 = sin trigramas en común. */
+export function trigramSimilarity(a: string, b: string): number {
+  const ta = trigrams(a);
+  const tb = trigrams(b);
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let shared = 0;
+  for (const t of ta) {
+    if (tb.has(t)) shared++;
+  }
+  return shared / (ta.size + tb.size - shared);
+}
+
+/** Puntuación fuzzy combinada (trigramas + Levenshtein) para un título OCR. */
+export function fuzzyTitleScore(queryNorm: string, targetNorm: string): number {
+  if (!queryNorm || !targetNorm) return 0;
+  if (queryNorm === targetNorm) return 1;
+  const tri = trigramSimilarity(queryNorm, targetNorm);
+  const dist = levenshtein(queryNorm, targetNorm);
+  const maxLen = Math.max(queryNorm.length, targetNorm.length);
+  const levSim = Math.max(0, 1 - dist / maxLen);
+  return Math.max(tri, levSim);
 }
 
 export function generateId(): string {

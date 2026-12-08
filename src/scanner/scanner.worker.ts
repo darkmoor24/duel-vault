@@ -1,81 +1,151 @@
-import * as ort from 'onnxruntime-web';
-import type { CardIndexEntry, CardMatch } from './types';
-import { findTopKMatches } from './vectorSearch';
+// Worker OCR quirúrgico del título (specs §4.3 y §4.5).
+// - Sin OffscreenCanvas (prohibido en WebKit worker): el hilo principal hace
+//   los recortes/resize en <canvas> oculto y transfiere el ArrayBuffer del
+//   tensor ya preprocesado (BGR, 48px, [-1,1], NCHW [1,3,48,W]).
+// - ONNX Runtime WebKit: executionProviders ['wasm'], numThreads 1, simd
+//   true, proxy false, wasmPaths '/ml/' (assets locales, sin CDN).
+// - Si el modelo o el dict no están instalados en local (public/ml/ es
+//   flujo local del usuario y no está en el repo), falla con mensaje claro;
+//   el pipeline sigue en modo solo-hash.
+// - dispose() de cada tensor tras cada inferencia.
+//
+// FORMATO VERIFICADO (PaddleOCR release/2.8 + inspección del ONNX):
+// `latin_PP-OCRv4_rec` NO existe oficialmente: el modelo latino de la era
+// v4 es `latin_PP-OCRv3_rec` (y en v5, `latin_PP-OCRv5_rec`). PaddleOCR no
+// distribuye .onnx oficial: se convierte el .tar Paddle con Paddle2ONNX
+// (las conversiones RapidOCR/ModelScope son las que circulan). Por eso se
+// prueban ambos nombres de archivo en local. Entrada BGR [1,3,48,W]
+// dinámica, salida softmax [1, T, numClasses] con T = W/8, blank CTC = 0.
+// latin_dict.txt oficial: 185 líneas; numClasses = 185 + blank + espacio
+// extra (use_space_char) = 187, con el espacio duplicado en los índices 1 y 186.
+// Import wasm-only (onnxruntime-web/wasm): el import por defecto arrastra
+// el backend WebGPU y emite el wasm jsep de ~30 MB en el build. Solo
+// necesitamos el backend wasm single-thread.
+import * as ort from 'onnxruntime-web/wasm';
+import { ctcGreedyDecode } from './pipeline';
 
-const IMG_SIZE = 160;
-const MEAN = [0.485, 0.456, 0.406] as const;
-const STD = [0.229, 0.224, 0.225] as const;
+export const OCR_MODEL_URLS = ['/ml/latin_PP-OCRv3_rec.onnx', '/ml/latin_PP-OCRv4_rec.onnx'];
+export const OCR_DICT_URL = '/ml/latin_dict.txt';
+export const OCR_MODEL_MISSING_MSG =
+  'Modelo OCR no instalado en local: falta /ml/latin_PP-OCRv3_rec.onnx (el modelo latino de la era v4; ' +
+  'latin_PP-OCRv4_rec no existe oficialmente) o /ml/latin_dict.txt. ' +
+  'Copia los assets a public/ml/ con tu flujo local y reconstruye. El escáner sigue funcionando solo por hash de arte.';
 
 let session: ort.InferenceSession | null = null;
-let galleryInt8: Int8Array | null = null;
-let indexMap: CardIndexEntry[] | null = null;
+let dict: string[] | null = null;
+let initError: string | null = null;
 
 async function ensureReady(): Promise<void> {
-  if (session && galleryInt8 && indexMap) return;
+  if (session && dict) return;
+  if (initError) throw new Error(initError);
+  try {
+    ort.env.wasm.wasmPaths = '/ml/';
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.simd = true;
+    ort.env.wasm.proxy = false;
 
-  ort.env.wasm.wasmPaths = '/ml/';
+    const dictRes = await fetch(OCR_DICT_URL);
+    if (!dictRes.ok) throw new Error(OCR_MODEL_MISSING_MSG);
+    const dictText = await dictRes.text();
+    const lines = dictText.split(/\r?\n/).filter((l) => l.length > 0);
+    if (lines.length === 0) throw new Error(OCR_MODEL_MISSING_MSG);
+    // use_space_char añade un espacio extra al final: clase 186 = ' '.
+    dict = [...lines, ' '];
 
-  const [sess, binBuf, mapRes] = await Promise.all([
-    ort.InferenceSession.create('/ml/card_embedder_int8.onnx', {
-      executionProviders: ['wasm'],
-    }),
-    fetch('/ml/embeddings.bin').then((r) => {
-      if (!r.ok) throw new Error('Modelo ML no encontrado en /ml/embeddings.bin');
-      return r.arrayBuffer();
-    }),
-    fetch('/ml/index_map.json').then((r) => {
-      if (!r.ok) throw new Error('Índice ML no encontrado en /ml/index_map.json');
-      return r.json() as Promise<CardIndexEntry[]>;
-    }),
-  ]);
-
-  session = sess;
-  galleryInt8 = new Int8Array(binBuf);
-  indexMap = mapRes;
-}
-
-function preprocessBitmap(bitmap: ImageBitmap): Float32Array {
-  const canvas = new OffscreenCanvas(IMG_SIZE, IMG_SIZE);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('OffscreenCanvas 2D no disponible');
-  ctx.drawImage(bitmap, 0, 0, IMG_SIZE, IMG_SIZE);
-  const { data } = ctx.getImageData(0, 0, IMG_SIZE, IMG_SIZE);
-
-  const area = IMG_SIZE * IMG_SIZE;
-  const tensor = new Float32Array(3 * area);
-  for (let i = 0; i < area; i++) {
-    const p = i * 4;
-    tensor[i] = (data[p]! / 255 - MEAN[0]) / STD[0];
-    tensor[area + i] = (data[p + 1]! / 255 - MEAN[1]) / STD[1];
-    tensor[2 * area + i] = (data[p + 2]! / 255 - MEAN[2]) / STD[2];
+    let lastErr: unknown = null;
+    for (const url of OCR_MODEL_URLS) {
+      try {
+        session = await ort.InferenceSession.create(url, {
+          executionProviders: ['wasm'],
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        session = null;
+      }
+    }
+    if (!session) {
+      throw new Error(
+        `${OCR_MODEL_MISSING_MSG} (detalle: ${lastErr instanceof Error ? lastErr.message : 'desconocido'})`,
+      );
+    }
+  } catch (err) {
+    initError =
+      err instanceof Error && err.message === OCR_MODEL_MISSING_MSG
+        ? err.message
+        : `${OCR_MODEL_MISSING_MSG} (detalle: ${err instanceof Error ? err.message : 'desconocido'})`;
+    throw new Error(initError);
   }
-  return tensor;
 }
 
-self.onmessage = async (ev: MessageEvent<{ id: number; type: 'init' | 'recognize'; bitmap?: ImageBitmap }>) => {
-  const { id, type, bitmap } = ev.data;
+export interface TitleInput {
+  buffer: ArrayBuffer;
+  width: number;
+  height: number;
+}
+
+self.onmessage = async (
+  ev: MessageEvent<{ id: number; type: 'init' | 'recognize'; title?: TitleInput }>,
+) => {
+  const { id, type, title } = ev.data;
   try {
     if (type === 'init') {
       await ensureReady();
-      self.postMessage({ id, ok: true });
+      self.postMessage({ id, ok: true, ocrAvailable: true });
       return;
     }
-    if (type === 'recognize' && bitmap) {
+    if (type === 'recognize' && title) {
       await ensureReady();
-      const inputData = preprocessBitmap(bitmap);
-      bitmap.close();
-      const inputTensor = new ort.Tensor('float32', inputData, [1, 3, IMG_SIZE, IMG_SIZE]);
-      const outputs = await session!.run({ input: inputTensor });
-      const emb = outputs.embedding!.data as Float32Array;
-      const matches: CardMatch[] = findTopKMatches(emb, galleryInt8!, indexMap!, 3);
-      self.postMessage({ id, ok: true, matches });
+      const inputData = new Float32Array(title.buffer);
+      const inputTensor = new ort.Tensor('float32', inputData, [
+        1,
+        3,
+        title.height,
+        title.width,
+      ]);
+      let outputs: ort.InferenceSession.OnnxValueMapType | null = null;
+      try {
+        outputs = await session!.run({ input: inputTensor });
+        const firstKey = Object.keys(outputs)[0];
+        if (!firstKey) throw new Error('El modelo OCR no devolvió salidas.');
+        const out = outputs[firstKey]!;
+        const logits = out.data as Float32Array;
+        const dims = out.dims as number[];
+        // Salida esperada [1, seqLen, numClasses]; si viniera transpuesta
+        // ([1, numClasses, seqLen]) el CTC greedy no sería válido: fallar
+        // claro en vez de devolver texto basura.
+        const seqLen = dims[1] ?? 0;
+        const numClasses = dims[2] ?? 0;
+        if (dims.length !== 3 || dims[0] !== 1 || seqLen === 0 || numClasses === 0) {
+          throw new Error(
+            `Formato de salida OCR inesperado: [${dims.join(', ')}]. Se esperaba [1, seqLen, numClasses].`,
+          );
+        }
+        // numClasses debe ser len(dict) + 1 (blank): 187 para latin v3.
+        // Si el .onnx local es de otra versión (p. ej. v5, 504 clases),
+        // el dict no corresponde: fallar claro en vez de devolver basura.
+        if (numClasses !== dict!.length + 1) {
+          throw new Error(
+            `El modelo OCR devuelve ${numClasses} clases pero latin_dict.txt tiene ${dict!.length - 1} caracteres (+1 espacio). ` +
+              'Usa el .onnx y el dict de la misma versión (latin v3: 187 clases).',
+          );
+        }
+        const text = ctcGreedyDecode(logits, seqLen, numClasses, dict!);
+        self.postMessage({ id, ok: true, text });
+      } finally {
+        inputTensor.dispose();
+        if (outputs) {
+          for (const v of Object.values(outputs)) {
+            (v as ort.Tensor).dispose?.();
+          }
+        }
+      }
     }
   } catch (err) {
-    bitmap?.close();
     self.postMessage({
       id,
       ok: false,
-      error: err instanceof Error ? err.message : 'Error en inferencia ML',
+      error: err instanceof Error ? err.message : 'Error en inferencia OCR',
     });
   }
 };

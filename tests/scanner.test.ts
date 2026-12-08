@@ -1,50 +1,192 @@
 import { describe, expect, it } from 'vitest';
-import type { CardIndexEntry, CardMatch, CardRecognizer } from '../src/scanner/types';
-import { EMBED_DIM, findTopKMatches } from '../src/scanner/vectorSearch';
+import { fuzzyTitleScore, normalizeText, trigramSimilarity } from '../src/core/normalize';
+import {
+  ART_ROI,
+  HybridScannerPipeline,
+  MultiFrameVoter,
+  TITLE_ROI,
+  computeArtHash,
+  ctcGreedyDecode,
+  evaluateQuality,
+  findTopKHashes,
+  glarePercent,
+  hammingDistance,
+  isHashConfident,
+  laplacianVariance,
+  mapObjectCoverRect,
+  matchTitleFuzzy,
+  preprocessTitle,
+  roiToPixels,
+  type HashGallery,
+} from '../src/scanner/pipeline';
+import type { RgbImage } from '../src/scanner/types';
 
-describe('scanner vectorSearch & CardRecognizer', () => {
-  it('ranks Top 3 matches by cosine similarity over Int8 embeddings', () => {
-    const indexMap: CardIndexEntry[] = [
-      { image_id: 101, card_id: 1, name: 'Dark Magician' },
-      { image_id: 102, card_id: 2, name: 'Blue-Eyes White Dragon' },
-      { image_id: 103, card_id: 3, name: 'Red-Eyes Black Dragon' },
-      { image_id: 104, card_id: 4, name: 'Kuriboh' },
-    ];
+function makeImage(width: number, height: number, fill: (x: number, y: number) => [number, number, number]): RgbImage {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = fill(x, y);
+      const p = (y * width + x) * 4;
+      data[p] = r;
+      data[p + 1] = g;
+      data[p + 2] = b;
+      data[p + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
 
-    const gallery = new Int8Array(indexMap.length * EMBED_DIM);
-    // Card 0: [127, 0, ...]
-    gallery[0 * EMBED_DIM] = 127;
-    // Card 1: [90, 90, ...]
-    gallery[1 * EMBED_DIM] = 90;
-    gallery[1 * EMBED_DIM + 1] = 90;
-    // Card 2: [0, 127, ...]
-    gallery[2 * EMBED_DIM + 1] = 127;
-    // Card 3: [-127, 0, ...]
-    gallery[3 * EMBED_DIM] = -127;
+const uniform = (v: number) => makeImage(16, 16, () => [v, v, v]);
+const halfSplit = () => makeImage(16, 16, (x) => (x < 8 ? [0, 0, 0] : [255, 255, 255]));
+// Textura rica (damero 2px en grises 200/40, sin píxeles quemados):
+// varianza del Laplaciano alta en toda la imagen.
+const checker = () => makeImage(16, 16, (x, y) => ((x >> 1) + (y >> 1)) % 2 === 0 ? [40, 40, 40] : [200, 200, 200]);
 
-    const query = new Float32Array(EMBED_DIM);
-    query[0] = 0.95;
-    query[1] = 0.31;
-
-    const top3 = findTopKMatches(query, gallery, indexMap, 3);
-    expect(top3).toHaveLength(3);
-    expect(top3[0]?.name).toBe('Dark Magician');
-    expect(top3[1]?.name).toBe('Blue-Eyes White Dragon');
-    expect(top3[2]?.name).toBe('Red-Eyes Black Dragon');
-    expect(top3[0]!.score).toBeGreaterThan(top3[1]!.score);
+describe('Etapa 0: quality gates', () => {
+  it('varianza del Laplaciano: 0 en imagen plana, alta en borde nítido', () => {
+    expect(laplacianVariance(uniform(128))).toBe(0);
+    expect(laplacianVariance(halfSplit())).toBeGreaterThan(100);
   });
 
-  it('supports mocked CardRecognizer without WASM', async () => {
-    const mock: CardRecognizer = {
-      async init() {},
-      async recognize(): Promise<CardMatch[]> {
-        return [{ imageId: 101, cardId: 1, name: 'Dark Magician', score: 0.98 }];
-      },
-      async dispose() {},
+  it('glare: 100% en blanco quemado, 0% en negro', () => {
+    expect(glarePercent(uniform(255))).toBe(100);
+    expect(glarePercent(uniform(0))).toBe(0);
+    expect(glarePercent(uniform(240))).toBe(0);
+  });
+
+  it('evaluateQuality marca válido solo si nítido y sin reflejo', () => {
+    expect(evaluateQuality(checker()).valid).toBe(true);
+    expect(evaluateQuality(uniform(128)).valid).toBe(false); // borroso/plano
+    expect(evaluateQuality(uniform(255)).valid).toBe(false); // glare
+  });
+
+  it('ROIs exactos del specs y mapeo object-cover', () => {
+    expect(TITLE_ROI).toEqual({ top: 0.062, height: 0.072, left: 0.09, width: 0.72 });
+    expect(ART_ROI).toEqual({ top: 0.218, height: 0.446, left: 0.138, width: 0.724 });
+    const frame = { x: 100, y: 50, width: 590, height: 860 };
+    const art = roiToPixels(frame, ART_ROI);
+    expect(art.x).toBe(Math.round(100 + 590 * 0.138));
+    expect(art.width).toBe(Math.round(590 * 0.724));
+    // Vídeo 1280x720 mostrado en 640x360 sin recorte: factor 0.5 exacto.
+    const mapped = mapObjectCoverRect(1280, 720, 640, 360, { x: 64, y: 36, width: 320, height: 180 });
+    expect(mapped.x).toBeCloseTo(128);
+    expect(mapped.width).toBeCloseTo(640);
+  });
+});
+
+describe('Etapa 1: dHash 64 bits + Hamming', () => {
+  it('hash determinista, distancia 0 consigo mismo; el negativo solo invierte el borde', () => {
+    const a = halfSplit();
+    const h1 = computeArtHash(a);
+    const h2 = computeArtHash(a);
+    expect(h1).toBe(h2);
+    expect(hammingDistance(h1, h2)).toBe(0);
+    // En half-split las celdas son [0,0,0,0,128,255,255,255,255]: solo
+    // cambian las 2 comparaciones del borde por fila (16 bits en total).
+    const neg = makeImage(16, 16, (x) => (x < 8 ? [255, 255, 255] : [0, 0, 0]));
+    expect(hammingDistance(h1, computeArtHash(neg))).toBe(16);
+    // Gradiente invertido: las 64 comparaciones cambian.
+    const grad = makeImage(16, 16, (x) => [x * 16, x * 16, x * 16]);
+    const gradNeg = makeImage(16, 16, (x) => [(15 - x) * 16, (15 - x) * 16, (15 - x) * 16]);
+    expect(hammingDistance(computeArtHash(grad), computeArtHash(gradNeg))).toBe(64);
+  });
+
+  it('hammingDistance cuenta bits (popcount)', () => {
+    expect(hammingDistance(0b1010n, 0b1000n)).toBe(1);
+    expect(hammingDistance(0n, 0xffffffffffffffffn)).toBe(64);
+  });
+
+  it('findTopKHashes ordena por distancia y isHashConfident exige margen', () => {
+    const gallery: HashGallery = {
+      hashes: new BigUint64Array([0b0000n, 0b0001n, 0b1111n]),
+      entries: [
+        { imageId: 1, cardId: 1, name: 'A', hash: 0n },
+        { imageId: 2, cardId: 2, name: 'B', hash: 0n },
+        { imageId: 3, cardId: 3, name: 'C', hash: 0n },
+      ],
     };
-    await mock.init();
-    const res = await mock.recognize(new Blob());
-    expect(res[0]?.name).toBe('Dark Magician');
-    await mock.dispose();
+    const top = findTopKHashes(0b0000n, gallery.hashes, gallery.entries, 3);
+    expect(top.map((t) => t.name)).toEqual(['A', 'B', 'C']);
+    expect(top[0]!.hamming).toBe(0);
+    expect(top[1]!.hamming).toBe(1);
+    expect(isHashConfident(top)).toBe(false); // margen 1 < 4
+    expect(isHashConfident([{ ...top[0]!, hamming: 2 }, { ...top[1]!, hamming: 20 }])).toBe(true);
+    expect(isHashConfident([{ ...top[0]!, hamming: 9 }, { ...top[1]!, hamming: 40 }])).toBe(false);
+  });
+});
+
+describe('Etapa 2: preproceso del título (BGR, 48px, [-1,1], NCHW) + CTC', () => {
+  it('preprocessTitle: altura 48, aspecto conservado, rango [-1,1] y canal 0 = B', () => {
+    // Imagen 2x1 totalmente roja (255,0,0): ancho resultante 96.
+    const red = makeImage(2, 1, () => [255, 0, 0]);
+    const t = preprocessTitle(red);
+    expect(t.height).toBe(48);
+    expect(t.width).toBe(96);
+    expect(t.data.length).toBe(3 * 48 * 96);
+    // Canal 0 (B) = -1, canal 1 (G) = -1, canal 2 (R) = +1.
+    expect(t.data[0]).toBeCloseTo(-1);
+    expect(t.data[48 * 96]).toBeCloseTo(-1);
+    expect(t.data[2 * 48 * 96]).toBeCloseTo(1);
+    for (const v of t.data) {
+      expect(v).toBeGreaterThanOrEqual(-1);
+      expect(v).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('ctcGreedyDecode colapsa repeticiones y quita el blank (0)', () => {
+    const dict = ['a', 'b'];
+    // seqLen 5, numClasses 3: argmax [a, a, blank, b, b] -> "ab".
+    const logits = new Float32Array([
+      0, 9, 0,
+      0, 9, 0,
+      9, 0, 0,
+      0, 0, 9,
+      0, 0, 9,
+    ]);
+    expect(ctcGreedyDecode(logits, 5, 3, dict)).toBe('ab');
+    expect(ctcGreedyDecode(new Float32Array([9, 0, 0, 9, 0, 0]), 2, 3, dict)).toBe('');
+  });
+});
+
+describe('Etapa 2: fuzzy bilingüe (trigramas + Levenshtein)', () => {
+  it('trigramSimilarity: 1 idéntico, 0 sin solape', () => {
+    expect(trigramSimilarity('dark magician', 'dark magician')).toBe(1);
+    expect(trigramSimilarity('abc', 'xyz')).toBe(0);
+    expect(fuzzyTitleScore('dark magician', 'dark magician')).toBe(1);
+  });
+
+  it('matchTitleFuzzy tolera errores de OCR y prefiere el nombre ES/EN correcto', () => {
+    const entries = [
+      { cardId: '1', name: 'Dark Magician', normalizedEn: normalizeText('Dark Magician'), normalizedEs: normalizeText('Mago Oscuro') },
+      { cardId: '2', name: 'Blue-Eyes White Dragon', normalizedEn: normalizeText('Blue-Eyes White Dragon') },
+    ];
+    const hits = matchTitleFuzzy('dark magican', entries, 3);
+    expect(hits[0]?.cardId).toBe('1');
+    const es = matchTitleFuzzy('mago oscuro', entries, 3);
+    expect(es[0]?.cardId).toBe('1');
+    expect(matchTitleFuzzy('', entries)).toEqual([]);
+  });
+});
+
+describe('Etapa 3: votación multi-frame', () => {
+  it('gana con 3 votos en los últimos 5, no con 2, y la ventana descarta viejos', () => {
+    const voter = new MultiFrameVoter();
+    voter.push({ cardId: 1, name: 'A' });
+    voter.push({ cardId: 1, name: 'A' });
+    expect(voter.winner()).toBeNull();
+    voter.push({ cardId: 2, name: 'B' });
+    voter.push({ cardId: 1, name: 'A' });
+    expect(voter.winner()?.cardId).toBe(1);
+    expect(voter.winner()?.votes).toBe(3);
+    voter.reset();
+    expect(voter.winner()).toBeNull();
+    expect(voter.size).toBe(0);
+  });
+
+  it('HybridScannerPipeline sin galería no rompe: busca vacío y evalúa calidad', () => {
+    const pipeline = new HybridScannerPipeline(null);
+    expect(pipeline.searchArt(0n)).toEqual([]);
+    expect(pipeline.evaluateQuality(checker()).valid).toBe(true);
+    expect(pipeline.voter).toBeInstanceOf(MultiFrameVoter);
   });
 });

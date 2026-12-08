@@ -4,6 +4,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: './',
+  // onnxruntime-web: usar la variante "extern wasm" (ort.wasm.min.mjs) para
+  // que el binario .wasm NO se empaquete en dist/assets (14.8 MB): en
+  // runtime se carga desde /ml/ (wasmPaths), copiado por setup:ml.
+  resolve: {
+    conditions: ['onnxruntime-web-use-extern-wasm'],
+  },
   plugins: [
     react(),
     VitePWA({
@@ -44,22 +50,12 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,ico}'],
-        globIgnores: ['ocr/**', 'ml/**'],
+        globIgnores: ['ml/**'],
         clientsClaim: true,
         navigateFallback: 'index.html',
         runtimeCaching: [
           {
-            urlPattern: /\/ocr\/.*/,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'duel-vault-ocr-v1',
-              expiration: {
-                maxEntries: 16,
-              },
-            },
-          },
-          {
-            urlPattern: /\/ml\/.*\.(onnx|bin|wasm|mjs|json)$/,
+            urlPattern: /\/ml\/.*\.(onnx|bin|wasm|mjs|json|txt)$/,
             handler: 'CacheFirst',
             options: {
               cacheName: 'duel-vault-ml-v1',
