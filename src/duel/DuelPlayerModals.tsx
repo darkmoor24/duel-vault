@@ -46,12 +46,12 @@ export function DuelProfileModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 pb-7 sm:pb-6 flex flex-col gap-4 safe-pb">
+      <div className="cyber-drawer w-full max-w-md max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h2 className="font-black text-base text-slate-100">
             Perfil {player === 0 ? 'Jugador 1 (J1)' : 'Jugador 2 (J2)'}
@@ -191,12 +191,12 @@ export function DuelCounterModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-sm border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 pb-7 sm:pb-6 flex flex-col gap-4 safe-pb">
+      <div className="cyber-drawer w-full max-w-sm max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <CounterCrystalIcon className="w-5 h-5 text-cyan-300" />
@@ -316,14 +316,14 @@ export function DuelLpModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         style={{ '--p-color': session.players[player].barColor } as React.CSSProperties}
-        className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-lg max-h-[92dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-4 pb-7 sm:pb-6 safe-pb"
+        className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-lg max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5"
       >
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5 mb-3">
           <div className="flex items-center gap-2">
@@ -451,7 +451,7 @@ export function DuelLpModal({
           </div>
 
           {/* Right Column: Compact 4x4 Numeric Pad */}
-          <div className="grid grid-cols-3 gap-1.5 pb-1">
+          <div className="grid grid-cols-3 gap-1.5">
             {['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', '000'].map((key) => (
               <button
                 key={key}

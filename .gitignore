@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local graphify index
 graphify-out/
+ml/
+scripts/
+specs.md

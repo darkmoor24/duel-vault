@@ -17,15 +17,12 @@ import {
   type FuzzySearchMatch,
 } from '../core/types';
 import {
-  applyOcrTitlePreprocessing,
   canvasToJpegBlob,
   downscaleImageFile,
-  downloadOcrAssets,
-  getOcrDownloadStatus,
-  recognizeCardTitle,
-  terminateOcrWorker,
   type DownscaledImage,
 } from '../shell/ocrClient';
+import { OnnxCardRecognizer } from './onnxRecognizer';
+import type { CardMatch } from './types';
 
 export interface ScannerDeckContext {
   deckId: string;
@@ -48,16 +45,13 @@ export function CardScannerModal({
   onClose,
   onSaved,
 }: CardScannerModalProps) {
-  const [ocrReady, setOcrReady] = useState(false);
-  const [ocrDlPct, setOcrDlPct] = useState<number | null>(null);
-  const [ocrDlLabel, setOcrDlLabel] = useState('');
-
   const [thumbBlob, setThumbBlob] = useState<Blob | null>(null);
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   const [cropBlob, setCropBlob] = useState<Blob | null>(null);
-  const [topPct, setTopPct] = useState(5);
-  const [heightPct, setHeightPct] = useState(14);
-  const [invertPolarity, setInvertPolarity] = useState(false);
+  const [topPct, setTopPct] = useState(18);
+  const [heightPct, setHeightPct] = useState(44);
+  const [mlMatches, setMlMatches] = useState<CardMatch[]>([]);
+  const recognizerRef = useRef<OnnxCardRecognizer | null>(null);
 
   const [cardName, setCardName] = useState('');
   const [aliasInput, setAliasInput] = useState('');
@@ -98,11 +92,13 @@ export function CardScannerModal({
   useEffect(() => {
     if (!open) {
       releaseMedia();
-      void terminateOcrWorker();
+      void recognizerRef.current?.dispose();
+      recognizerRef.current = null;
       return;
     }
     setErrorMsg('');
     setOcrInfo('');
+    setMlMatches([]);
     setCardName('');
     setAliasInput('');
     setDefaultZone(deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN');
@@ -112,10 +108,10 @@ export function CardScannerModal({
     setMatchSummary(null);
     setUpdateMatchedPhoto(false);
     setCopyChoice('none');
-    void getOcrDownloadStatus().then((st) => setOcrReady(st.ready));
     return () => {
       releaseMedia();
-      void terminateOcrWorker();
+      void recognizerRef.current?.dispose();
+      recognizerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -161,8 +157,7 @@ export function CardScannerModal({
     if (!img || !canvas) return;
     const sy = Math.round((img.height * topPct) / 100);
     const sh = Math.max(20, Math.round((img.height * heightPct) / 100));
-    img.drawRegion(canvas, 0, sy, img.width, Math.min(sh, img.height - sy), 900);
-    applyOcrTitlePreprocessing(canvas, invertPolarity);
+    img.drawRegion(canvas, 0, sy, img.width, Math.min(sh, img.height - sy), 480);
     const blob = await canvasToJpegBlob(canvas, 0.9);
     setCropBlob(blob);
   };
@@ -172,7 +167,7 @@ export function CardScannerModal({
       void redrawCrop();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topPct, heightPct, invertPolarity]);
+  }, [topPct, heightPct]);
 
   if (!open) return null;
 
@@ -202,40 +197,33 @@ export function CardScannerModal({
     }
   };
 
-  const handleDownloadOcr = async () => {
-    setErrorMsg('');
-    setOcrDlPct(0);
-    try {
-      await downloadOcrAssets((pct, lbl) => {
-        setOcrDlPct(pct);
-        setOcrDlLabel(lbl);
-      });
-      setOcrReady(true);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error descargando OCR.');
-    } finally {
-      setOcrDlPct(null);
-    }
-  };
-
-  const handleRunOcr = async () => {
+  const handleIdentifyArtwork = async () => {
     if (!cropBlob) return;
     setOcrBusy(true);
     setErrorMsg('');
     try {
-      const res = await recognizeCardTitle(cropBlob);
-      setOcrInfo(`OCR: "${res.text || '(sin texto)'}" · ${res.confidence}% (${res.elapsedMs} ms)`);
-      if (res.text) {
-        setCardName(res.text);
-        const hits = await searchCardsFuzzy(res.text, 4);
+      if (!recognizerRef.current) {
+        recognizerRef.current = new OnnxCardRecognizer();
+      }
+      const started = performance.now();
+      const top3 = await recognizerRef.current.recognize(cropBlob);
+      const elapsed = Math.round(performance.now() - started);
+      setMlMatches(top3);
+      if (top3[0]) {
+        const pct = Math.max(0, Math.min(100, Math.round(top3[0].score * 100)));
+        setOcrInfo(`IA: "${top3[0].name}" · ${pct}% (${elapsed} ms)`);
+        setCardName(top3[0].name);
+        const hits = await searchCardsFuzzy(top3[0].name, 4);
         setMatches(hits);
         if (hits[0] && hits[0].score >= 0.78) {
           setSelectedMatch(hits[0]);
           setCardName(hits[0].name);
         }
+      } else {
+        setOcrInfo(`Sin coincidencias (${elapsed} ms)`);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error ejecutando OCR.');
+      setErrorMsg(err instanceof Error ? err.message : 'Error ejecutando reconocimiento visual.');
     } finally {
       setOcrBusy(false);
     }
@@ -337,27 +325,6 @@ export function CardScannerModal({
           </button>
         </div>
 
-        {!ocrReady && (
-          <div className="cyber-card border-amber-500/40 rounded-xl p-2.5 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-amber-200">Motor OCR offline no descargado (~7 MB)</span>
-              <button
-                type="button"
-                onClick={handleDownloadOcr}
-                disabled={ocrDlPct !== null}
-                className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold shrink-0"
-              >
-                {ocrDlPct !== null ? `${ocrDlPct}%` : 'Descargar OCR'}
-              </button>
-            </div>
-            {ocrDlPct !== null && (
-              <div className="text-amber-300 text-xs">
-                {ocrDlLabel} ({ocrDlPct}%)
-              </div>
-            )}
-          </div>
-        )}
-
         <label className="py-2.5 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
           <CameraIcon className="w-4 h-4 text-cyan-300" />
           <span>{thumbUrl ? 'Tomar otra foto' : 'Tomar 1 foto de la carta'}</span>
@@ -398,29 +365,21 @@ export function CardScannerModal({
                   Alto: {heightPct}%
                   <input
                     type="range"
-                    min={6}
-                    max={30}
+                    min={15}
+                    max={65}
                     value={heightPct}
                     onChange={(e) => setHeightPct(Number(e.target.value))}
                     className="w-full"
                   />
                 </label>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={invertPolarity}
-                    onChange={(e) => setInvertPolarity(e.target.checked)}
-                  />
-                  Invertir
-                </label>
+              <div className="flex items-center justify-end gap-2">
                 <button
-                  onClick={handleRunOcr}
-                  disabled={!ocrReady || ocrBusy}
+                  onClick={handleIdentifyArtwork}
+                  disabled={ocrBusy}
                   className="px-3 py-1.5 rounded-lg bg-emerald-600 disabled:opacity-40 text-white font-semibold"
                 >
-                  {ocrBusy ? 'Leyendo...' : 'Leer título (OCR)'}
+                  {ocrBusy ? 'Analizando arte...' : 'Identificar carta (IA)'}
                 </button>
               </div>
             </div>
@@ -428,6 +387,20 @@ export function CardScannerModal({
         )}
 
         {ocrInfo && <p className="text-zinc-400">{ocrInfo}</p>}
+        {mlMatches.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {mlMatches.map((m) => (
+              <button
+                key={`${m.imageId}-${m.cardId}`}
+                type="button"
+                onClick={() => setCardName(m.name)}
+                className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
+              >
+                {m.name} ({Math.max(0, Math.min(100, Math.round(m.score * 100)))}%)
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Editable Name */}
         <div className="flex flex-col gap-1.5">

@@ -8,7 +8,6 @@ import {
 } from './core/db';
 import { getStoredLicense } from './core/licensing';
 import { DuelPanel } from './duel/DuelPanel';
-import { Fase0SpikeLab } from './shell/Fase0SpikeLab';
 import { SettingsModal } from './shell/SettingsModal';
 import { SideNavDrawer } from './shell/SideNavDrawer';
 import { usePwaShell } from './shell/usePwaShell';
@@ -114,16 +113,6 @@ export function App() {
         <CollectionView syncVersion={syncVersion} onDataChanged={bumpSync} onOpenMenu={shell.openDrawer} hasAlertDot={hasSettingsAlert} />
       )}
 
-      {shell.activeTab === 'spike' && (
-        <Fase0SpikeLab
-          wakeLockStatus={shell.wakeLockStatus}
-          wakeLockDesired={shell.wakeLockDesired}
-          onToggleWakeLock={shell.toggleWakeLock}
-          onOpenMenu={shell.openDrawer}
-          hasAlertDot={hasSettingsAlert}
-        />
-      )}
-
       <SideNavDrawer
         open={shell.drawerOpen}
         tab={shell.activeTab}
@@ -138,7 +127,6 @@ export function App() {
       <SettingsModal
         open={shell.settingsOpen}
         onClose={shell.closeSettings}
-        onOpenSpikeLab={() => shell.navigateTab('spike')}
         onDataRestored={bumpSync}
         onLicenseChanged={bumpSync}
       />

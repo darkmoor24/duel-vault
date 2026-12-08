@@ -44,7 +44,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,ico}'],
-        globIgnores: ['ocr/**'],
+        globIgnores: ['ocr/**', 'ml/**'],
         clientsClaim: true,
         navigateFallback: 'index.html',
         runtimeCaching: [
@@ -53,6 +53,16 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'duel-vault-ocr-v1',
+              expiration: {
+                maxEntries: 16,
+              },
+            },
+          },
+          {
+            urlPattern: /\/ml\/.*\.(onnx|bin|wasm|mjs|json)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'duel-vault-ml-v1',
               expiration: {
                 maxEntries: 16,
               },

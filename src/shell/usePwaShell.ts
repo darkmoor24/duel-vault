@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { onDbVersionChange } from '../core/db';
 
-export type ShellTab = 'duel' | 'decks' | 'collection' | 'spike';
+export type ShellTab = 'duel' | 'decks' | 'collection';
 export type WakeLockStatus = 'idle' | 'active' | 'unsupported' | 'denied';
 
 export function usePwaShell(defaultTab: ShellTab = 'duel') {

@@ -12,7 +12,6 @@ import { CloseIcon } from './Icons';
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
-  onOpenSpikeLab?: () => void;
   onDataRestored?: () => void;
   onLicenseChanged?: () => void;
 }
@@ -50,7 +49,6 @@ export async function shareOrDownloadBlob(
 export function SettingsModal({
   open,
   onClose,
-  onOpenSpikeLab,
   onDataRestored,
   onLicenseChanged,
 }: SettingsModalProps) {
@@ -169,12 +167,12 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[90dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 pb-7 sm:pb-6 flex flex-col gap-4 safe-pb">
+      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h2 className="font-black text-base tracking-wide text-slate-100">
             Respaldo y Licencia
@@ -356,20 +354,6 @@ export function SettingsModal({
             </p>
           )}
         </section>
-
-        {/* Licencias Open Source & Aviso Legal */}
-        {onOpenSpikeLab && (
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenSpikeLab();
-            }}
-            className="cyber-card py-2.5 px-3 rounded-xl hover:border-cyan-400/50 text-xs text-cyan-200 font-semibold text-center transition-colors"
-          >
-            Abrir Laboratorio de Pruebas (Fase 0)
-          </button>
-        )}
 
         <div className="flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
           <button

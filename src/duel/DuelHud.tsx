@@ -168,7 +168,7 @@ export function DuelDock({
   onOpenTools: () => unknown;
 }) {
   return (
-    <footer id="duel-dock" className="shrink-0 z-20 px-2 py-1.5 flex justify-center">
+    <footer id="duel-dock" className="shrink-0 z-20 px-3 pt-1.5 pb-4 sm:py-2 flex justify-center">
       <div className="cyber-dock inline-flex items-center gap-1.5 rounded-2xl px-2 py-1.5 overflow-x-auto no-scrollbar max-w-full">
 
         {/* Lanzar moneda & Lanzar dado */}

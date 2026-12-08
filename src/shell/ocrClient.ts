@@ -141,8 +141,15 @@ export async function recognizeCardTitle(
   }
 
   const result = await activeWorker.recognize(imageBlob);
+  const cleaned = result.data.text.replace(/\s+/g, ' ').trim();
+  const capitalized = cleaned
+    ? cleaned
+        .split(' ')
+        .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : ''))
+        .join(' ')
+    : '';
   return {
-    text: result.data.text.replace(/\s+/g, ' ').trim(),
+    text: capitalized,
     confidence: Math.round(result.data.confidence),
     elapsedMs: Math.round(performance.now() - startedAt),
   };

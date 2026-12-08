@@ -59,7 +59,7 @@ export function DuelToolsDrawer({
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   return (
     <ModalBackdrop onClose={onClose} align="sheet">
-      <div className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-2xl max-h-[88dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 flex flex-col gap-4 safe-pb">
+      <div className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-2xl max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <ModalHeader
           title="Opciones de Duelo"
           leading={<ToolsSlidersIcon className="w-5 h-5 text-amber-300" />}

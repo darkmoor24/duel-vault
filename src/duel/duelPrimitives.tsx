@@ -7,7 +7,6 @@ const COIN_EDGE_SLICES = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5] as const;
 export function ModalBackdrop({
   onClose,
   canDismiss = true,
-  align = 'center',
   zClass = 'z-50',
   children,
 }: {
@@ -19,11 +18,7 @@ export function ModalBackdrop({
 }) {
   return (
     <div
-      className={`fixed inset-0 ${zClass} bg-slate-950/80 backdrop-blur-sm flex ${
-        align === 'sheet'
-          ? 'items-end sm:items-center justify-center p-0 sm:p-4'
-          : 'items-center justify-center p-4'
-      }`}
+      className={`fixed inset-0 ${zClass} bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4`}
       onClick={(e) => {
         if (canDismiss && e.target === e.currentTarget) onClose();
       }}
