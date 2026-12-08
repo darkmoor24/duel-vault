@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useState } from 'react';
 import {
   CounterCrystalIcon,
   EditPencilIcon,
@@ -6,12 +7,8 @@ import {
   PlusIcon,
 } from '../shell/Icons';
 import type { DuelSessionState } from '../core/types';
-import {
-  CROSS_LAYOUTS,
-  SHARD_LAYOUTS,
-  type CombatVfxState,
-  type CounterSparkState,
-} from './duelUi';
+import type { CombatVfxState, CounterSparkState } from './duelUi';
+import { CombatVfxOverlay, PersistentDamageCracks } from './CombatVfxOverlay';
 
 export interface PlayerStageProps {
   idx: 0 | 1;
@@ -48,6 +45,15 @@ export function PlayerStage({
   const isActive = session.turn.activePlayer === idx;
   const isCritical = lpValue <= 2000;
   const lpPercent = Math.max(0, Math.min(100, (lpValue / 8000) * 100));
+  const [trailPercent, setTrailPercent] = useState(lpPercent);
+  useEffect(() => {
+    if (lpPercent >= trailPercent) {
+      setTrailPercent(lpPercent);
+      return;
+    }
+    const id = window.setTimeout(() => setTrailPercent(lpPercent), 360);
+    return () => window.clearTimeout(id);
+  }, [lpPercent, trailPercent]);
   const countVal = player.counter ?? 0;
   const countLabel = player.counterLabel || 'Cont.';
   const playerLabel = idx === 0 ? 'J1' : 'J2';
@@ -72,8 +78,8 @@ export function PlayerStage({
             : 'opacity-90'
       } ${shaking ? 'animate-arena-shake' : ''}`}
     >
-      {/* Active Turn or Critical Red Accent Rail + Corner Brackets */}
-      {((isActive && duelActive) || isCritical) && (
+      {/* Active Turn Accent Rail + Corner Brackets (ONLY for the active turn player) */}
+      {isActive && duelActive && (
         <>
           <div
             className="pointer-events-none absolute inset-x-0 top-0 h-[3px] animate-edge-shimmer"
@@ -100,130 +106,8 @@ export function PlayerStage({
         </>
       )}
 
-      {/* Persistent Progressive Wall Cracks based on LP Loss */}
-      {damageSeverity > 0 && (
-        <svg
-          viewBox="0 0 200 120"
-          preserveAspectRatio="none"
-          className={`pointer-events-none absolute inset-0 w-full h-full ${
-            damageSeverity === 3 ? 'animate-fissure-critical' : ''
-          }`}
-          style={{
-            opacity: damageSeverity === 1 ? 0.25 : damageSeverity === 2 ? 0.5 : 0.72,
-          }}
-          aria-hidden="true"
-        >
-          <path
-            d="M12 18 L34 32 L26 48 L52 60"
-            fill="none"
-            stroke={damageSeverity === 3 ? '#fb7185' : '#94a3b8'}
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
-          {damageSeverity >= 2 && (
-            <path
-              d="M178 14 L152 34 L164 49 L136 68 M34 32 L54 24"
-              fill="none"
-              stroke={damageSeverity === 3 ? '#f43f5e' : '#cbd5e1'}
-              strokeWidth="1.35"
-              strokeLinecap="round"
-            />
-          )}
-          {damageSeverity >= 3 && (
-            <path
-              d="M92 8 L104 34 L88 58 L112 82 L98 108 M152 34 L126 30"
-              fill="none"
-              stroke="#f43f5e"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
-          )}
-        </svg>
-      )}
-
-      {/* Transient Damage VFX: Seamless Curved Plasma Slash + Smooth Cracks + Shards */}
-      {activeVfx?.type === 'damage' && (
-        <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(244,63,94,0.42)_0%,rgba(190,18,60,0.18)_52%,transparent_80%)] animate-damage-flash" />
-          <svg viewBox="0 0 200 120" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
-            <defs>
-              <linearGradient id={`slashGrad-${idx}`} x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#f43f5e" stopOpacity="0" />
-                <stop offset="35%" stopColor="#fda4af" stopOpacity="0.95" />
-                <stop offset="55%" stopColor="#ffffff" stopOpacity="1" />
-                <stop offset="100%" stopColor="#f43f5e" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M22 106 Q102 52 178 14 Q106 62 22 106 Z"
-              fill={`url(#slashGrad-${idx})`}
-              className="animate-impact-slash drop-shadow-[0_0_14px_rgba(244,63,94,0.95)]"
-            />
-            <path
-              d="M100 16 Q90 36 104 54 T96 102"
-              fill="none"
-              stroke="#fda4af"
-              strokeOpacity="0.7"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="animate-crack-spread"
-            />
-          </svg>
-          {SHARD_LAYOUTS.map((shard, sIdx) => (
-            <svg
-              key={sIdx}
-              viewBox="0 0 16 16"
-              style={
-                {
-                  top: shard.top,
-                  left: shard.left,
-                  width: shard.size,
-                  height: shard.size,
-                  animationDelay: shard.delay,
-                  '--shard-x': shard.x,
-                  '--shard-rot': shard.rot,
-                } as React.CSSProperties
-              }
-              className="absolute opacity-0 animate-shard-fall drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
-              aria-hidden="true"
-            >
-              <polygon points="2,1 14,4 11,14 3,11" fill="#e2e8f0" stroke="#475569" strokeWidth="1" />
-            </svg>
-          ))}
-          <div className="absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl text-rose-200 drop-shadow-[0_3px_14px_rgba(244,63,94,1)] animate-float-damage tabular-nums">
-            -{activeVfx.amount}
-          </div>
-        </div>
-      )}
-
-      {/* Transient Heal VFX: Upward Emerald Aura + Light Pillars + Rising Crosses */}
-      {activeVfx?.type === 'heal' && (
-        <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-t from-emerald-500/38 via-emerald-400/14 to-transparent animate-heal-shimmer" />
-          {[18, 38, 62, 82].map((leftPct, bIdx) => (
-            <div
-              key={leftPct}
-              style={{ left: `${leftPct}%`, animationDelay: `${bIdx * 70}ms` }}
-              className="absolute bottom-0 w-1.5 h-24 rounded-full bg-gradient-to-t from-emerald-300/80 via-emerald-200/30 to-transparent blur-[1px] opacity-0 animate-heal-beam"
-            />
-          ))}
-          {CROSS_LAYOUTS.map((cross, cIdx) => (
-            <svg
-              key={cIdx}
-              viewBox="0 0 24 24"
-              style={{ left: cross.left, bottom: cross.bottom, animationDelay: cross.delay }}
-              className={`absolute ${cross.size} text-emerald-300 opacity-0 animate-cross-float-up drop-shadow-[0_0_10px_rgba(52,211,153,0.95)]`}
-              aria-hidden="true"
-            >
-              <path fill="currentColor" d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z" />
-            </svg>
-          ))}
-          <div className="absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl text-emerald-200 drop-shadow-[0_3px_14px_rgba(16,185,129,1)] animate-float-heal tabular-nums">
-            +{activeVfx.amount}
-          </div>
-        </div>
-      )}
+      <PersistentDamageCracks idx={idx} damageSeverity={damageSeverity} />
+      <CombatVfxOverlay idx={idx} activeVfx={activeVfx} />
 
       {/* Centered Player Column (Individually Rotatable): Name -> LP -> Counter -> Health Bar */}
       <div
@@ -233,7 +117,7 @@ export function PlayerStage({
         <button
           type="button"
           onClick={(e) => onOpenProfile(e)}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700 hover:border-zinc-500 transition-colors max-w-[78%]"
+          className="flex items-center gap-1.5 px-3.5 min-h-[40px] py-1.5 rounded-full bg-zinc-950/80 border border-zinc-700 hover:border-zinc-500 active:scale-95 transition max-w-[82%]"
         >
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -277,9 +161,9 @@ export function PlayerStage({
             onClick={(e) => onAdjustCounter(-1, e)}
             disabled={!duelActive || countVal <= 0}
             aria-label={`Restar contador ${playerLabel}`}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-300 hover:bg-zinc-800 active:scale-90 disabled:opacity-35 transition"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:bg-zinc-800 active:scale-90 disabled:opacity-35 transition"
           >
-            <MinusIcon className="w-3.5 h-3.5" />
+            <MinusIcon className="w-4 h-4" />
           </button>
 
           <button
@@ -288,16 +172,16 @@ export function PlayerStage({
               if (duelActive) onOpenCounter(e);
             }}
             disabled={!duelActive}
-            className="px-2.5 h-8 flex items-center gap-1.5 text-slate-100 hover:text-amber-200 disabled:opacity-60 transition-colors"
+            className="px-3 h-10 flex items-center gap-1.5 text-slate-100 hover:text-amber-200 disabled:opacity-60 transition-colors"
             title="Configurar tipo de contador"
           >
-            <CounterCrystalIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span className="text-[11px] font-bold text-slate-300 max-w-[90px] truncate">
+            <CounterCrystalIcon className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="text-xs font-bold text-slate-300 max-w-[96px] truncate">
               {countLabel}
             </span>
             <span
               key={`${idx}-${countVal}`}
-              className="text-xs font-black tabular-nums text-white animate-counter-pop"
+              className="text-sm font-black tabular-nums text-white animate-counter-pop"
             >
               {countVal}
             </span>
@@ -308,23 +192,55 @@ export function PlayerStage({
             onClick={(e) => onAdjustCounter(1, e)}
             disabled={!duelActive}
             aria-label={`Sumar contador ${playerLabel}`}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-zinc-800 active:scale-90 disabled:opacity-35 transition"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-200 hover:bg-zinc-800 active:scale-90 disabled:opacity-35 transition"
           >
-            <PlusIcon className="w-3.5 h-3.5" />
+            <PlusIcon className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Player Health Bar (Directly below counter) */}
-        <div className="w-full max-w-xs sm:max-w-sm">
-          <div className="h-2 w-full rounded-full bg-slate-950/90 border border-slate-800/80 overflow-hidden">
+        {/* Sci-Fi HUD Health Bar (Chamfered Frame + Delayed White Catch-up Trail + Specular Sheen) */}
+        <div className="w-full max-w-xs sm:max-w-sm px-1">
+          <div
+            className="relative p-[3px] rounded-md bg-gradient-to-b from-zinc-600/80 via-zinc-900 to-zinc-800 shadow-[0_3px_12px_rgba(0,0,0,0.75)]"
+            style={{
+              clipPath:
+                'polygon(7px 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 7px 100%, 0 50%)',
+              boxShadow: `0 0 12px -2px ${isCritical ? 'rgba(244,63,94,0.65)' : `${player.barColor}55`}`,
+            }}
+          >
             <div
-              className="h-full rounded-full transition-all duration-300"
+              className="relative h-3.5 w-full bg-zinc-950 overflow-hidden"
               style={{
-                width: `${lpPercent}%`,
-                backgroundColor: isCritical ? '#f43f5e' : player.barColor,
-                boxShadow: `0 0 12px ${isCritical ? '#f43f5e' : player.barColor}`,
+                clipPath:
+                  'polygon(5px 0, calc(100% - 5px) 0, 100% 50%, calc(100% - 5px) 100%, 5px 100%, 0 50%)',
               }}
-            />
+            >
+              {/* Delayed pale-cream catch-up damage trail */}
+              <div
+                className="absolute inset-y-0 left-0 bg-amber-100/90 transition-[width] duration-700 ease-out"
+                style={{ width: `${trailPercent}%` }}
+              />
+              {/* Active glossy player-colored health fill */}
+              <div
+                className="relative h-full transition-[width] duration-200 ease-out"
+                style={{
+                  width: `${lpPercent}%`,
+                  backgroundColor: isCritical ? '#f43f5e' : player.barColor,
+                  boxShadow: `0 0 14px ${isCritical ? '#f43f5e' : player.barColor}`,
+                }}
+              >
+                <div className="absolute inset-x-0 top-0 h-[42%] bg-gradient-to-b from-white/45 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 h-[28%] bg-gradient-to-t from-black/35 to-transparent" />
+              </div>
+              {/* Subtle HUD tick marks */}
+              <div
+                className="pointer-events-none absolute inset-0 opacity-25"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(90deg, transparent 0, transparent 24%, rgba(0,0,0,0.8) 24%, rgba(0,0,0,0.8) 25%)',
+                }}
+              />
+            </div>
           </div>
         </div>
       </div>

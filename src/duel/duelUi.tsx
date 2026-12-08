@@ -3,8 +3,108 @@ import type { DuelPhase, DuelSessionState } from '../core/types';
 
 export interface CombatVfxState {
   key: number;
-  type: 'damage' | 'heal';
+  type: 'damage' | 'heal' | 'halve';
   amount: number;
+}
+
+export type QuarterTurn = 0 | 90 | 180 | 270;
+export type DuelBackgroundId = 'hex' | 'grid' | 'carbon';
+
+export const DUEL_BACKGROUNDS: ReadonlyArray<{
+  id: DuelBackgroundId;
+  label: string;
+  className: string;
+}> = [
+  { id: 'hex', label: 'Hexagonal', className: 'cyber-arena-bg cyber-hex-mesh' },
+  { id: 'grid', label: 'Táctico', className: 'arena-bg-grid' },
+  { id: 'carbon', label: 'Carbono', className: 'arena-bg-carbon' },
+];
+
+export function getDuelBackgroundClass(id: DuelBackgroundId): string {
+  return DUEL_BACKGROUNDS.find((bg) => bg.id === id)?.className ?? DUEL_BACKGROUNDS[0]!.className;
+}
+
+export interface DuelLayoutPrefs {
+  playerRotations: [QuarterTurn, QuarterTurn];
+  dockPosition: 'top' | 'bottom';
+  dockIconRotation: QuarterTurn;
+  background: DuelBackgroundId;
+}
+
+export const DUEL_LAYOUT_KEY = 'duel-vault-layout-v1';
+
+export const DEFAULT_DUEL_LAYOUT: DuelLayoutPrefs = {
+  playerRotations: [0, 0],
+  dockPosition: 'bottom',
+  dockIconRotation: 0,
+  background: 'hex',
+};
+
+function toQuarterTurn(val: unknown): QuarterTurn {
+  return val === 90 || val === 180 || val === 270 ? val : 0;
+}
+
+function toBackgroundId(val: unknown): DuelBackgroundId {
+  return val === 'grid' || val === 'carbon' ? val : 'hex';
+}
+
+export function loadDuelLayout(): DuelLayoutPrefs {
+  try {
+    const raw = globalThis.localStorage?.getItem(DUEL_LAYOUT_KEY);
+    if (!raw) return DEFAULT_DUEL_LAYOUT;
+    const parsed = JSON.parse(raw) as { p?: unknown[]; pos?: unknown; ir?: unknown; bg?: unknown };
+    const p0 = Array.isArray(parsed.p) ? toQuarterTurn(parsed.p[0]) : 0;
+    const p1 = Array.isArray(parsed.p) ? toQuarterTurn(parsed.p[1]) : 0;
+    const pos = parsed.pos === 'top' ? 'top' : 'bottom';
+    const ir = toQuarterTurn(parsed.ir);
+    const background = toBackgroundId(parsed.bg);
+    return { playerRotations: [p0, p1], dockPosition: pos, dockIconRotation: ir, background };
+  } catch {
+    return DEFAULT_DUEL_LAYOUT;
+  }
+}
+
+export function saveDuelLayout(layout: DuelLayoutPrefs): void {
+  try {
+    globalThis.localStorage?.setItem(
+      DUEL_LAYOUT_KEY,
+      JSON.stringify({
+        p: layout.playerRotations,
+        pos: layout.dockPosition,
+        ir: layout.dockIconRotation,
+        bg: layout.background,
+      }),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Cryptographically uniform integer in [0, maxExclusive) using rejection sampling
+ * so every outcome has exact mathematical probability 1 / maxExclusive (zero modulo bias).
+ */
+export function fairRandomInt(maxExclusive: number): number {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+    let value = 0;
+    do {
+      cryptoObj.getRandomValues(buf);
+      value = buf[0] ?? 0;
+    } while (value >= limit);
+    return value % maxExclusive;
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+export function rollFairCoin(): 'Cara' | 'Cruz' {
+  return fairRandomInt(2) === 0 ? 'Cara' : 'Cruz';
+}
+
+export function rollFairDie(): 1 | 2 | 3 | 4 | 5 | 6 {
+  return (fairRandomInt(6) + 1) as 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export interface CounterSparkState {

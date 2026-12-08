@@ -28,6 +28,11 @@ html[data-ui-scale='lg'] {
   font-size: 18px;
 }
 
+button,
+[role='button'] {
+  touch-action: manipulation;
+}
+
 .safe-pt {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -65,6 +70,33 @@ html[data-ui-scale='lg'] {
 .cyber-hex-mesh {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='48.5' viewBox='0 0 56 48.5'%3E%3Cpath d='M14 0h28l14 24.25L42 48.5H14L0 24.25z' fill='none' stroke='rgba(148,163,184,0.085)' stroke-width='1'/%3E%3C/svg%3E");
   background-size: 56px 48.5px;
+}
+
+.arena-bg-grid {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 50%, rgba(30, 35, 48, 0.45) 0%, rgba(7, 9, 13, 0.96) 75%);
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+}
+
+.arena-bg-carbon {
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.032) 0px,
+      rgba(255, 255, 255, 0.032) 4px,
+      transparent 4px,
+      transparent 8px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(148, 163, 184, 0.05) 0px,
+      rgba(148, 163, 184, 0.05) 4px,
+      rgba(0, 0, 0, 0.28) 4px,
+      rgba(0, 0, 0, 0.28) 8px
+    ),
+    radial-gradient(ellipse at 50% 0%, rgba(39, 44, 58, 0.42) 0%, #07090d 80%);
 }
 
 .cyber-scrollbar {
@@ -277,6 +309,67 @@ html[data-ui-scale='lg'] {
   animation: damage-flash 0.85s ease-out both;
 }
 
+@keyframes lightning-strike {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  7% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  18% {
+    opacity: 0.28;
+    transform: scale(1.01);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  44% {
+    opacity: 0.42;
+    transform: scale(1.005);
+  }
+  56% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  76% {
+    opacity: 0.35;
+    transform: scale(1.01);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+}
+
+.animate-lightning-strike {
+  animation: lightning-strike 0.92s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lightning-afterglow {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.9;
+  }
+  30% {
+    opacity: 0.45;
+  }
+  42% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-lightning-afterglow {
+  animation: lightning-afterglow 0.95s ease-out both;
+}
+
 @keyframes crack-spread {
   0% {
     stroke-dashoffset: 240;
@@ -396,6 +489,109 @@ html[data-ui-scale='lg'] {
 
 .animate-heal-shimmer {
   animation: heal-shimmer-up 1.25s ease-out both;
+}
+
+@keyframes heal-ring-3d {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotateX(68deg) scale(0.28);
+  }
+  22% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotateX(68deg) scale(1.65);
+  }
+}
+
+.animate-heal-ring-3d {
+  animation: heal-ring-3d 1.05s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes impact-shockwave {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  55% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.75);
+  }
+}
+
+.animate-impact-shockwave {
+  animation: impact-shockwave 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes heart-split-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.7) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.12) rotate(0deg);
+  }
+  42% {
+    opacity: 1;
+    transform: translate3d(-12px, 4px, 0) scale(1.06) rotate(-14deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-26px, 24px, 0) scale(0.88) rotate(-24deg);
+  }
+}
+
+@keyframes heart-split-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.7) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.12) rotate(0deg);
+  }
+  42% {
+    opacity: 1;
+    transform: translate3d(12px, 6px, 0) scale(1.06) rotate(14deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(26px, 28px, 0) scale(0.88) rotate(24deg);
+  }
+}
+
+@keyframes heart-drip-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.7);
+  }
+  24% {
+    opacity: 1;
+    transform: translate3d(0, 4px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 52px, 0) scale(0.65);
+  }
+}
+
+.animate-heart-split-left {
+  transform-origin: center;
+  animation: heart-split-left 1.08s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-heart-split-right {
+  transform-origin: center;
+  animation: heart-split-right 1.08s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-heart-drip {
+  animation: heart-drip-fall 0.95s ease-in both;
 }
 
 @keyframes float-heal {
@@ -542,7 +738,12 @@ html[data-ui-scale='lg'] {
    =========================== */
 
 .coin-stage {
-  perspective: 720px;
+  perspective: 760px;
+}
+
+.coin-drag-rig {
+  transform-style: preserve-3d;
+  transition: transform 0.16s ease-out;
 }
 
 .coin-3d {
@@ -556,30 +757,34 @@ html[data-ui-scale='lg'] {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   border-radius: 9999px;
-  transform: translateZ(4px);
+  transform: translateZ(6px);
 }
 
 .coin-face-back {
-  transform: rotateY(180deg) translateZ(4px);
+  transform: rotateY(180deg) translateZ(6px);
 }
 
 .coin-edge-layer {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  background: linear-gradient(145deg, #b45309, #78350f, #475569);
+  background: linear-gradient(125deg, #f59e0b 0%, #92400e 35%, #fef08a 52%, #78350f 75%, #451a03 100%);
+  border: 1px solid rgba(254, 240, 138, 0.35);
   pointer-events: none;
 }
 
 @keyframes coin-spin-cara {
   0% {
-    transform: rotateY(0deg) rotateX(0deg) scale(0.9);
+    transform: rotateX(18deg) rotateY(-12deg) scale(0.92);
   }
-  45% {
-    transform: rotateY(720deg) rotateX(22deg) scale(1.22);
+  35% {
+    transform: rotateY(540deg) rotateX(62deg) rotateZ(14deg) scale(1.22);
+  }
+  70% {
+    transform: rotateY(1120deg) rotateX(-24deg) rotateZ(-8deg) scale(1.08);
   }
   100% {
-    transform: rotateY(1440deg) rotateX(0deg) scale(1);
+    transform: rotateY(1428deg) rotateX(18deg) rotateZ(0deg) scale(1);
   }
 }
 
@@ -589,13 +794,16 @@ html[data-ui-scale='lg'] {
 
 @keyframes coin-spin-cruz {
   0% {
-    transform: rotateY(0deg) rotateX(0deg) scale(0.9);
+    transform: rotateX(18deg) rotateY(-12deg) scale(0.92);
   }
-  45% {
-    transform: rotateY(900deg) rotateX(-22deg) scale(1.22);
+  35% {
+    transform: rotateY(640deg) rotateX(-60deg) rotateZ(-14deg) scale(1.22);
+  }
+  70% {
+    transform: rotateY(1260deg) rotateX(26deg) rotateZ(8deg) scale(1.08);
   }
   100% {
-    transform: rotateY(1620deg) rotateX(0deg) scale(1);
+    transform: rotateY(1608deg) rotateX(18deg) rotateZ(0deg) scale(1);
   }
 }
 

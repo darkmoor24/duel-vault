@@ -19,7 +19,12 @@ import {
   startTimer,
   undoLastAction,
 } from '../src/duel/engine';
-import { computeDuelSummary } from '../src/duel/duelUi';
+import { computeDuelSummary, rollFairCoin, rollFairDie } from '../src/duel/duelUi';
+import {
+  createInitialDuelStoreState,
+  duelReducer,
+  duelSelectors,
+} from '../src/duel/duelStore';
 
 describe('duel-panel engine', () => {
   it('applies damage, heal, halve (Math.ceil), and reset with full undo support', () => {
@@ -171,5 +176,54 @@ describe('duel-panel engine', () => {
     expect(summary.damageTaken).toEqual([3000, 2400]);
     expect(summary.healingDone).toEqual([500, 0]);
     expect(summary.lp).toEqual([5500, 5600]);
+  });
+
+  it('produces uniform fair coin (50/50) and fair D6 die (1..6) distributions', () => {
+    let heads = 0;
+    const dieCounts = [0, 0, 0, 0, 0, 0];
+    const samples = 6000;
+    for (let i = 0; i < samples; i++) {
+      const c = rollFairCoin();
+      expect(c === 'Cara' || c === 'Cruz').toBe(true);
+      if (c === 'Cara') heads++;
+
+      const d = rollFairDie();
+      expect(d).toBeGreaterThanOrEqual(1);
+      expect(d).toBeLessThanOrEqual(6);
+      dieCounts[d - 1] = (dieCounts[d - 1] ?? 0) + 1;
+    }
+    // Within generous statistical bounds (~5 sigma) for 6000 fair trials
+    expect(heads).toBeGreaterThan(2750);
+    expect(heads).toBeLessThan(3250);
+    for (const count of dieCounts) {
+      expect(count).toBeGreaterThan(800);
+      expect(count).toBeLessThan(1200);
+    }
+  });
+
+  it('handles Redux-pattern duelReducer actions and selectors deterministically', () => {
+    let state = createInitialDuelStoreState();
+    expect(state.duelActive).toBe(false);
+    expect(state.activeModal).toBeNull();
+    expect(duelSelectors.playerLabel(state.session, 0)).toBe('J1');
+    expect(duelSelectors.anyoneZeroLp(state.session)).toBe(false);
+
+    state = duelReducer(state, { type: 'DUEL_ACTIVE_SET', active: true });
+    state = duelReducer(state, {
+      type: 'MODAL_OPEN',
+      modal: { kind: 'lp', player: 0, inputVal: '500' },
+    });
+    expect(state.duelActive).toBe(true);
+    expect(state.activeModal).toEqual({ kind: 'lp', player: 0, inputVal: '500' });
+
+    state = duelReducer(state, { type: 'VFX_SET', player: 1, vfx: { key: 42, type: 'halve', amount: 4000 } });
+    expect(state.vfx[1]?.type).toBe('halve');
+    state = duelReducer(state, { type: 'VFX_CLEAR_IF_KEY', player: 1, key: 999 });
+    expect(state.vfx[1]?.key).toBe(42);
+    state = duelReducer(state, { type: 'VFX_CLEAR_IF_KEY', player: 1, key: 42 });
+    expect(state.vfx[1]).toBeNull();
+
+    state = duelReducer(state, { type: 'MODAL_CLOSE' });
+    expect(state.activeModal).toBeNull();
   });
 });

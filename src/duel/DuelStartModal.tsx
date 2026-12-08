@@ -1,6 +1,8 @@
-import { CloseIcon, CoinIcon, CounterCrystalIcon, SwordsIcon } from '../shell/Icons';
+import { SwordsIcon } from '../shell/Icons';
 import type { DuelSessionState } from '../core/types';
 import type { StartFlowState } from './duelUi';
+import { duelSelectors } from './duelStore';
+import { Coin3DView, ModalBackdrop, ModalHeader } from './duelPrimitives';
 
 export function DuelStartModal({
   startFlow,
@@ -17,30 +19,18 @@ export function DuelStartModal({
   runStartDuelToss: (side: 'Cara' | 'Cruz', caller: 0 | 1) => unknown;
   finalizeStartDuel: (first: 0 | 1) => unknown;
 }) {
+  const j1 = duelSelectors.playerLabel(session, 0);
+  const j2 = duelSelectors.playerLabel(session, 1);
+
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !startFlow.flipping) onClose();
-      }}
-    >
-      <div className="cyber-drawer w-full max-w-md border border-cyan-400/35 rounded-2xl p-5 flex flex-col gap-4">
-        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
-          <div className="flex items-center gap-2">
-            <SwordsIcon className="w-5 h-5 text-amber-300" />
-            <h2 className="font-black text-base text-white">Iniciar Duelo</h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => onClose()}
-            aria-label="Cerrar inicio de duelo"
-            className="cyber-ring-btn-sm"
-          >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
-              <CloseIcon className="w-4 h-4" />
-            </span>
-          </button>
-        </div>
+    <ModalBackdrop onClose={onClose} canDismiss={!startFlow.flipping}>
+      <div className="cyber-drawer w-full max-w-md border border-zinc-700 rounded-2xl p-5 flex flex-col gap-4">
+        <ModalHeader
+          title="Iniciar Duelo"
+          leading={<SwordsIcon className="w-5 h-5 text-amber-300" />}
+          closeLabel="Cerrar inicio de duelo"
+          onClose={onClose}
+        />
 
         {startFlow.step === 'confirm' && (
           <div className="flex flex-col gap-4">
@@ -50,15 +40,15 @@ export function DuelStartModal({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => onClose()}
-                className="py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300"
+                onClick={onClose}
+                className="min-h-[44px] py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-slate-300 active:scale-95 transition"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={() => onChange({ ...startFlow, step: 'call' })}
-                className="py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black"
+                className="min-h-[44px] py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black active:scale-95 transition"
               >
                 Continuar
               </button>
@@ -69,20 +59,20 @@ export function DuelStartModal({
         {startFlow.step === 'call' && (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-cyan-200">¿Quién canta la moneda?</span>
+              <span className="text-xs font-semibold text-slate-300">¿Quién canta la moneda?</span>
               <div className="grid grid-cols-2 gap-2">
-                {[0, 1].map((idx) => (
+                {([0, 1] as const).map((idx) => (
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => onChange({ ...startFlow, caller: idx as 0 | 1 })}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition ${
+                    onClick={() => onChange({ ...startFlow, caller: idx })}
+                    className={`min-h-[44px] py-2 px-3 rounded-xl border text-xs font-bold transition active:scale-95 ${
                       startFlow.caller === idx
-                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
-                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-100'
+                        : 'bg-zinc-900 border-zinc-800 text-slate-400'
                     }`}
                   >
-                    {idx === 0 ? session.players[0].name || 'J1' : session.players[1].name || 'J2'}
+                    {idx === 0 ? j1 : j2}
                   </button>
                 ))}
               </div>
@@ -96,14 +86,14 @@ export function DuelStartModal({
               <button
                 type="button"
                 onClick={() => runStartDuelToss('Cara', startFlow.caller)}
-                className="py-3.5 rounded-xl cyber-medallion text-slate-950 font-black text-sm hover:brightness-105 active:scale-95 transition"
+                className="min-h-[48px] py-3.5 rounded-xl cyber-medallion text-slate-950 font-black text-sm hover:brightness-105 active:scale-95 transition"
               >
                 CARA
               </button>
               <button
                 type="button"
                 onClick={() => runStartDuelToss('Cruz', startFlow.caller)}
-                className="py-3.5 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 border border-cyan-200/60 text-slate-950 font-black text-sm hover:brightness-105 active:scale-95 transition shadow-[0_0_18px_rgba(34,211,238,0.4)]"
+                className="min-h-[48px] py-3.5 rounded-xl bg-gradient-to-br from-slate-300 to-slate-500 border border-slate-200/70 text-slate-950 font-black text-sm hover:brightness-105 active:scale-95 transition"
               >
                 CRUZ
               </button>
@@ -113,76 +103,48 @@ export function DuelStartModal({
 
         {startFlow.step === 'result' && (
           <div className="flex flex-col items-center gap-4 py-1">
-            <div className="coin-stage py-2">
-              <div
-                key={startFlow.flipKey}
-                className={`coin-3d w-24 h-24 ${
-                  startFlow.outcome === 'Cara' ? 'animate-coin-cara' : 'animate-coin-cruz'
-                }`}
-              >
-                <div className="coin-face cyber-gold-coin flex flex-col items-center justify-center text-slate-950 font-black">
-                  <CoinIcon className="w-7 h-7" />
-                  <span className="text-xs tracking-wider uppercase mt-0.5">Cara</span>
-                </div>
-                {[-3, -2, -1, 0, 1, 2, 3].map((z) => (
-                  <div
-                    key={z}
-                    className="coin-edge-layer"
-                    style={{ transform: `translateZ(${z}px)` }}
-                  />
-                ))}
-                <div className="coin-face coin-face-back bg-gradient-to-br from-cyan-300 to-blue-700 border-2 border-cyan-100/75 shadow-[0_0_20px_rgba(34,211,238,0.65)] flex flex-col items-center justify-center text-slate-950 font-black">
-                  <CounterCrystalIcon className="w-7 h-7" />
-                  <span className="text-xs tracking-wider uppercase mt-0.5">Cruz</span>
-                </div>
-              </div>
+            <div className="coin-stage py-3">
+              <Coin3DView
+                spinKey={startFlow.flipKey}
+                face={startFlow.outcome}
+                sizeClass="w-24 h-24"
+              />
             </div>
 
             {startFlow.flipping ? (
-              <p className="text-sm font-bold text-cyan-200">Lanzando moneda...</p>
+              <p className="text-sm font-bold text-amber-200">Lanzando moneda...</p>
             ) : (
               <>
                 <div className="text-center">
                   <p className="text-base font-black text-amber-300">
                     Salió {startFlow.outcome.toUpperCase()} · ¡Ganó{' '}
-                    {startFlow.winner === 0
-                      ? session.players[0].name || 'J1'
-                      : session.players[1].name || 'J2'}
-                    !
+                    {startFlow.winner === 0 ? j1 : j2}!
                   </p>
                   <p className="text-xs text-slate-300 mt-1">
                     El ganador elige qué jugador va primero en el Turno 1:
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 w-full">
-                  <button
-                    type="button"
-                    onClick={() => finalizeStartDuel(0)}
-                    className={`py-2.5 rounded-xl font-black text-xs border transition ${
-                      startFlow.winner === 0
-                        ? 'bg-amber-500 text-slate-950 border-amber-300'
-                        : 'bg-slate-900 border-cyan-400/35 text-cyan-100 hover:bg-slate-800'
-                    }`}
-                  >
-                    Empieza {session.players[0].name || 'J1'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => finalizeStartDuel(1)}
-                    className={`py-2.5 rounded-xl font-black text-xs border transition ${
-                      startFlow.winner === 1
-                        ? 'bg-amber-500 text-slate-950 border-amber-300'
-                        : 'bg-slate-900 border-cyan-400/35 text-cyan-100 hover:bg-slate-800'
-                    }`}
-                  >
-                    Empieza {session.players[1].name || 'J2'}
-                  </button>
+                  {([0, 1] as const).map((idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => finalizeStartDuel(idx)}
+                      className={`min-h-[44px] py-2.5 rounded-xl font-black text-xs border transition active:scale-95 ${
+                        startFlow.winner === idx
+                          ? 'bg-amber-500 text-slate-950 border-amber-300'
+                          : 'bg-zinc-900 border-zinc-700 text-slate-200 hover:bg-zinc-800'
+                      }`}
+                    >
+                      Empieza {idx === 0 ? j1 : j2}
+                    </button>
+                  ))}
                 </div>
               </>
             )}
           </div>
         )}
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

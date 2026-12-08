@@ -12,6 +12,7 @@ import {
 } from '../shell/Icons';
 import type { DuelAudioSettings, DuelSessionState } from '../core/types';
 import { PHASE_FULL_LABELS, formatTimerClock } from './duelUi';
+import { IconRingButton } from './duelPrimitives';
 
 export function DuelPhaseBar({
   session,
@@ -53,16 +54,18 @@ export function DuelPhaseBar({
           isLandscapeLayout ? 'flex-col justify-center text-center' : 'flex-row w-full justify-between'
         }`}
       >
-        {/* Larger Clean Turn & Phase Circle (NO inner player color) + Optional Global Player Clocks */}
+        {/* Large Turn & Phase Medallion Circle overlapping both player panels */}
         <div className={`flex items-center gap-2.5 ${isLandscapeLayout ? 'flex-col' : 'flex-row min-w-0'}`}>
           <div
-            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-zinc-500/75 bg-zinc-950/95 shadow-[0_0_16px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center leading-tight shrink-0"
+            className={`w-[78px] h-[78px] sm:w-[88px] sm:h-[88px] ${
+              isLandscapeLayout ? '-mx-4' : '-my-4'
+            } relative z-30 rounded-full border-2 border-zinc-400/80 bg-zinc-950 shadow-[0_0_24px_rgba(0,0,0,0.85)] flex flex-col items-center justify-center leading-tight shrink-0`}
             title={`Turno ${session.turn.number} · ${fullPhase}`}
           >
-            <span className="text-xs sm:text-sm font-black text-white tabular-nums">
+            <span className="text-base sm:text-lg font-black text-white tabular-nums">
               T{session.turn.number}
             </span>
-            <span className="text-[9px] font-bold text-zinc-300 text-center px-1 leading-none">
+            <span className="text-[11px] font-bold text-amber-300 text-center px-1 leading-none mt-0.5">
               {session.turn.activePlayer === 0 ? 'J1' : 'J2'}
             </span>
           </div>
@@ -100,14 +103,14 @@ export function DuelPhaseBar({
           </div>
         </div>
 
-        {/* Single Cyclic Phase Button */}
+        {/* Single Cyclic Phase Button (Mobile 44px touch target) */}
         <button
           type="button"
           disabled={!duelActive}
           onClick={onAdvancePhase}
           aria-label="Siguiente fase"
           title="Siguiente fase"
-          className="px-3.5 py-2 rounded-full bg-zinc-900 border border-zinc-600 hover:bg-zinc-800 disabled:opacity-35 text-slate-100 text-xs font-black tracking-wide flex items-center gap-1.5 shrink-0 active:scale-95 transition"
+          className="min-h-[44px] px-4 py-2.5 rounded-full bg-zinc-900 border border-zinc-600 hover:bg-zinc-800 disabled:opacity-35 text-slate-100 text-xs font-black tracking-wide flex items-center gap-1.5 shrink-0 active:scale-95 transition"
         >
           <span>Siguiente fase</span>
           <ChevronRightIcon className="w-4 h-4 text-amber-300" />
@@ -122,7 +125,7 @@ export function DuelDock({
   audio,
   commitAudio,
   duelActive,
-  dockRotation,
+  dockIconRotation,
   onStartOrFinishDuel,
   onCoin,
   onDice,
@@ -134,7 +137,7 @@ export function DuelDock({
   audio: DuelAudioSettings;
   commitAudio: (next: DuelAudioSettings) => void;
   duelActive: boolean;
-  dockRotation: 0 | 180;
+  dockIconRotation: 0 | 90 | 180 | 270;
   onStartOrFinishDuel: () => unknown;
   onCoin: () => unknown;
   onDice: () => unknown;
@@ -142,110 +145,88 @@ export function DuelDock({
   onReset: () => unknown;
   onOpenTools: () => unknown;
 }) {
+  const iconRotStyle = dockIconRotation
+    ? { transform: `rotate(${dockIconRotation}deg)` }
+    : undefined;
+
   return (
     <footer className="shrink-0 z-20 px-2 py-1.5">
-      <div
-        style={{ transform: dockRotation ? `rotate(${dockRotation}deg)` : undefined }}
-        className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar transition-transform duration-300"
-      >
-        {/* Iniciar Duelo -> Finalizar duelo */}
+      <div className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        {/* Iniciar Duelo -> Finalizar duelo (icon-only) */}
         <button
           type="button"
           onClick={onStartOrFinishDuel}
-          className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 shrink-0 transition ${
+          aria-label={duelActive ? 'Finalizar duelo' : 'Iniciar duelo'}
+          title={duelActive ? 'Finalizar duelo' : 'Iniciar duelo'}
+          className={`min-w-[44px] min-h-[44px] rounded-full border flex items-center justify-center shrink-0 active:scale-95 transition ${
             duelActive
-              ? 'bg-rose-500/20 border-rose-400/50 hover:border-rose-300 text-rose-100'
-              : 'bg-amber-500/20 border-amber-400/50 hover:border-amber-300 text-amber-100'
+              ? 'bg-rose-500/20 border-rose-400/50 hover:border-rose-300 text-rose-300'
+              : 'bg-amber-500/20 border-amber-400/50 hover:border-amber-300 text-amber-300'
           }`}
         >
-          <SwordsIcon className={`w-4 h-4 ${duelActive ? 'text-rose-300' : 'text-amber-300'}`} />
-          <span>{duelActive ? 'Finalizar duelo' : 'Iniciar'}</span>
+          <span style={iconRotStyle} className="inline-flex transition-transform duration-300">
+            <SwordsIcon className="w-5 h-5" />
+          </span>
         </button>
 
         {/* Lanzar moneda & Lanzar dado */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onCoin}
-            aria-label="Lanzar moneda"
-            title="Lanzar moneda"
-            className="cyber-ring-btn-sm"
+          <IconRingButton
+            onClick={() => onCoin()}
+            label="Lanzar moneda"
+            iconColorClass="text-amber-300"
+            rotationDeg={dockIconRotation}
           >
-            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-amber-300">
-              <CoinIcon className="w-4 h-4" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onDice}
-            aria-label="Lanzar dado"
-            title="Lanzar dado"
-            className="cyber-ring-btn-sm"
+            <CoinIcon className="w-4 h-4" />
+          </IconRingButton>
+          <IconRingButton
+            onClick={() => onDice()}
+            label="Lanzar dado"
+            rotationDeg={dockIconRotation}
           >
-            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-slate-200">
-              <DiceIcon className="w-4 h-4" />
-            </span>
-          </button>
+            <DiceIcon className="w-4 h-4" />
+          </IconRingButton>
         </div>
 
         {/* Undo & Reset */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            disabled={!duelActive || session.history.length === 0}
+          <IconRingButton
             onClick={() => onUndo()}
-            aria-label="Deshacer"
-            title="Deshacer"
-            className="cyber-ring-btn-sm disabled:opacity-35"
+            label="Deshacer"
+            disabled={!duelActive || session.history.length === 0}
+            rotationDeg={dockIconRotation}
           >
-            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-slate-200">
-              <UndoIcon className="w-4 h-4" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!duelActive}
+            <UndoIcon className="w-4 h-4" />
+          </IconRingButton>
+          <IconRingButton
             onClick={() => onReset()}
-            aria-label="Reiniciar LP"
-            title="Reiniciar"
-            className="cyber-ring-btn-sm disabled:opacity-35"
+            label="Reiniciar LP"
+            disabled={!duelActive}
+            iconColorClass="text-rose-300"
+            rotationDeg={dockIconRotation}
           >
-            <span className="w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center text-rose-300">
-              <ResetIcon className="w-4 h-4" />
-            </span>
-          </button>
+            <ResetIcon className="w-4 h-4" />
+          </IconRingButton>
         </div>
 
         {/* Mute + Opciones de Duelo */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
+          <IconRingButton
             onClick={() => commitAudio({ ...audio, muted: !audio.muted })}
-            aria-label={audio.muted ? 'Activar sonido' : 'Silenciar'}
-            title={audio.muted ? 'Silenciado' : 'Sonido activo'}
-            className="cyber-ring-btn-sm"
+            label={audio.muted ? 'Activar sonido' : 'Silenciar'}
+            iconColorClass={audio.muted ? 'text-rose-400' : 'text-emerald-300'}
+            rotationDeg={dockIconRotation}
           >
-            <span
-              className={`w-9 h-9 rounded-full bg-zinc-950/90 flex items-center justify-center ${
-                audio.muted ? 'text-rose-400' : 'text-emerald-300'
-              }`}
-            >
-              {audio.muted ? <SoundOffIcon className="w-4 h-4" /> : <SoundOnIcon className="w-4 h-4" />}
-            </span>
-          </button>
-
-          <button
-            type="button"
+            {audio.muted ? <SoundOffIcon className="w-4 h-4" /> : <SoundOnIcon className="w-4 h-4" />}
+          </IconRingButton>
+          <IconRingButton
             onClick={() => onOpenTools()}
-            aria-label="Opciones de duelo"
-            title="Opciones de duelo"
-            className="px-3 h-9 rounded-full border bg-zinc-950/90 border-zinc-700 hover:border-zinc-500 text-slate-200 flex items-center gap-1.5 text-xs font-bold transition"
+            label="Opciones de duelo"
+            iconColorClass="text-amber-300"
+            rotationDeg={dockIconRotation}
           >
-            <ToolsSlidersIcon className="w-4 h-4 shrink-0 text-amber-300" />
-            <span className="hidden sm:inline">Opciones</span>
-          </button>
+            <ToolsSlidersIcon className="w-4 h-4 shrink-0" />
+          </IconRingButton>
         </div>
       </div>
     </footer>

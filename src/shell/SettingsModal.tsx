@@ -65,21 +65,26 @@ export function SettingsModal({
   const [licenseInput, setLicenseInput] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [uiScale, setUiScale] = useState<'sm' | 'md' | 'lg'>(() => {
+  const [uiSizePx, setUiSizePx] = useState<number>(() => {
     try {
       const saved = globalThis.localStorage?.getItem('duel-vault-ui-scale-v1');
-      if (saved === 'sm' || saved === 'lg') return saved;
+      if (saved) {
+        const presetMap: Record<string, number> = { sm: 14, md: 16, lg: 18 };
+        const px = presetMap[saved] ?? Number(saved);
+        if (Number.isFinite(px) && px >= 12 && px <= 22) return px;
+      }
     } catch {
       // Ignore storage errors
     }
-    return 'md';
+    return 16;
   });
 
-  const handleUiScaleChange = (next: 'sm' | 'md' | 'lg') => {
-    setUiScale(next);
-    document.documentElement.dataset.uiScale = next;
+  const handleUiSizeChange = (nextPx: number) => {
+    const clamped = Math.max(12, Math.min(22, nextPx));
+    setUiSizePx(clamped);
+    document.documentElement.style.fontSize = `${clamped}px`;
     try {
-      globalThis.localStorage?.setItem('duel-vault-ui-scale-v1', next);
+      globalThis.localStorage?.setItem('duel-vault-ui-scale-v1', String(clamped));
     } catch {
       // Ignore storage errors
     }
@@ -186,28 +191,28 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Tamaño de interfaz */}
-        <section className="cyber-card flex flex-col gap-2.5 rounded-xl p-4">
+        {/* Tamaño de interfaz (presets + deslizador personalizado) */}
+        <section className="cyber-card flex flex-col gap-3 rounded-xl p-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-100">Tamaño de interfaz</h3>
-            <span className="text-xs text-slate-400">
-              {uiScale === 'sm' ? 'Compacto' : uiScale === 'lg' ? 'Grande' : 'Normal'}
+            <span className="text-xs font-bold tabular-nums text-amber-300">
+              {Math.round((uiSizePx / 16) * 100)}% · {uiSizePx}px
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2">
             {(
               [
-                ['sm', 'Compacto'],
-                ['md', 'Normal'],
-                ['lg', 'Grande'],
+                [14, 'Compacto'],
+                [16, 'Normal'],
+                [18, 'Grande'],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([px, label]) => (
               <button
-                key={key}
+                key={px}
                 type="button"
-                onClick={() => handleUiScaleChange(key)}
-                className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${
-                  uiScale === key
+                onClick={() => handleUiSizeChange(px)}
+                className={`min-h-[44px] py-2 px-2 rounded-lg border text-xs font-bold active:scale-95 transition ${
+                  uiSizePx === px
                     ? 'bg-zinc-800 border-amber-400/70 text-amber-200'
                     : 'bg-zinc-900/70 border-zinc-800 text-slate-400 hover:text-slate-200'
                 }`}
@@ -215,6 +220,22 @@ export function SettingsModal({
                 {label}
               </button>
             ))}
+          </div>
+          <div className="flex flex-col gap-1">
+            <div className="flex justify-between text-[11px] text-slate-400">
+              <span>Personalizado</span>
+              <span className="tabular-nums">12px — 22px</span>
+            </div>
+            <input
+              type="range"
+              min={12}
+              max={22}
+              step={0.5}
+              value={uiSizePx}
+              onChange={(e) => handleUiSizeChange(Number(e.target.value))}
+              aria-label="Tamaño personalizado de interfaz"
+              className="accent-amber-400 w-full h-7"
+            />
           </div>
         </section>
 

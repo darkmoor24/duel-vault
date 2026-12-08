@@ -1,9 +1,11 @@
 import type React from 'react';
-import { CheckIcon, CloseIcon, TimerIcon, ToolsSlidersIcon } from '../shell/Icons';
+import { useState } from 'react';
+import { CheckIcon, ResetIcon, TimerIcon, ToolsSlidersIcon } from '../shell/Icons';
 import { DAMAGE_PRESETS, HEAL_PRESETS, type DuelAudioEngine } from './audio';
 import { pauseTimer, resetTimer, startTimer } from './engine';
 import type { DuelAudioSettings, DuelSessionState } from '../core/types';
-import { formatTimerClock } from './duelUi';
+import { DUEL_BACKGROUNDS, formatTimerClock, type DuelBackgroundId } from './duelUi';
+import { ModalBackdrop, ModalHeader } from './duelPrimitives';
 
 export interface DuelToolsDrawerProps {
   onClose: () => void;
@@ -13,8 +15,12 @@ export interface DuelToolsDrawerProps {
   onResetTimers: () => void;
   playerRotations: [0 | 90 | 180 | 270, 0 | 90 | 180 | 270];
   onChangePlayerRotation: (idx: 0 | 1, deg: 0 | 90 | 180 | 270) => void;
-  dockRotation: 0 | 180;
-  onChangeDockRotation: (deg: 0 | 180) => void;
+  dockPosition: 'top' | 'bottom';
+  onChangeDockPosition: (pos: 'top' | 'bottom') => void;
+  dockIconRotation: 0 | 90 | 180 | 270;
+  onChangeDockIconRotation: (deg: 0 | 90 | 180 | 270) => void;
+  background: DuelBackgroundId;
+  onChangeBackground: (bg: DuelBackgroundId) => void;
   audio: DuelAudioSettings;
   commitAudio: (next: DuelAudioSettings) => void;
   customAudioName: string | null;
@@ -23,6 +29,7 @@ export interface DuelToolsDrawerProps {
   setAudioStatusMsg: (msg: string) => void;
   audioEngineRef: React.MutableRefObject<DuelAudioEngine | null>;
   handleCustomAudioUpload: (file: File | undefined) => unknown;
+  onResetAllOptions: () => void;
 }
 
 export function DuelToolsDrawer({
@@ -33,8 +40,12 @@ export function DuelToolsDrawer({
   onResetTimers,
   playerRotations,
   onChangePlayerRotation,
-  dockRotation,
-  onChangeDockRotation,
+  dockPosition,
+  onChangeDockPosition,
+  dockIconRotation,
+  onChangeDockIconRotation,
+  background,
+  onChangeBackground,
   audio,
   commitAudio,
   customAudioName,
@@ -43,31 +54,18 @@ export function DuelToolsDrawer({
   setAudioStatusMsg,
   audioEngineRef,
   handleCustomAudioUpload,
+  onResetAllOptions,
 }: DuelToolsDrawerProps) {
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-2xl max-h-[88dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 flex flex-col gap-4 safe-pb">
-        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
-          <div className="flex items-center gap-2">
-            <ToolsSlidersIcon className="w-5 h-5 text-cyan-300" />
-            <h2 className="font-black text-base text-white">Opciones de Duelo</h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => onClose()}
-            aria-label="Cerrar opciones"
-            className="cyber-ring-btn-sm"
-          >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
-              <CloseIcon className="w-4 h-4" />
-            </span>
-          </button>
-        </div>
+    <ModalBackdrop onClose={onClose} align="sheet">
+      <div className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-2xl max-h-[88dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 flex flex-col gap-4 safe-pb">
+        <ModalHeader
+          title="Opciones de Duelo"
+          leading={<ToolsSlidersIcon className="w-5 h-5 text-amber-300" />}
+          closeLabel="Cerrar opciones"
+          onClose={onClose}
+        />
 
         <div className="grid grid-cols-1 sm:landscape:grid-cols-2 md:grid-cols-2 gap-3.5 items-start">
           {/* Left Column: Layout Preview + Global Timer */}
@@ -80,9 +78,10 @@ export function DuelToolsDrawer({
                   onClick={() => {
                     onChangePlayerRotation(0, 0);
                     onChangePlayerRotation(1, 0);
-                    onChangeDockRotation(0);
+                    onChangeDockPosition('bottom');
+                    onChangeDockIconRotation(0);
                   }}
-                  className="text-[11px] text-amber-300 hover:underline font-semibold"
+                  className="min-h-[36px] px-2 text-xs text-amber-300 hover:underline font-semibold"
                 >
                   Restablecer
                 </button>
@@ -90,17 +89,29 @@ export function DuelToolsDrawer({
 
               {/* Interactive Mini Layout Preview */}
               <div className="rounded-xl bg-zinc-950/90 border border-zinc-800 p-2.5 flex flex-col gap-1.5">
+                {dockPosition === 'top' && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeDockPosition('bottom')}
+                    className="min-h-[40px] rounded-md bg-amber-500/15 border border-amber-400/50 hover:border-amber-300 flex items-center justify-center transition"
+                    title="Tocar para mover barra abajo"
+                  >
+                    <span className="text-[11px] font-bold text-amber-200">
+                      Barra: Arriba (tocar para bajar)
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
                     onChangePlayerRotation(1, (((playerRotations[1] + 90) % 360) as 0 | 90 | 180 | 270))
                   }
-                  className="h-12 rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
+                  className="min-h-[48px] rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition active:scale-[0.99]"
                   title="Tocar para rotar datos de J2"
                 >
                   <span
                     style={{ transform: `rotate(${playerRotations[1]}deg)` }}
-                    className="text-[11px] font-black text-amber-300 inline-flex items-center gap-1 transition-transform"
+                    className="text-xs font-black text-amber-300 inline-flex items-center gap-1 transition-transform"
                   >
                     <span>↑ J2 ({playerRotations[1]}°)</span>
                   </span>
@@ -111,33 +122,82 @@ export function DuelToolsDrawer({
                   onClick={() =>
                     onChangePlayerRotation(0, (((playerRotations[0] + 90) % 360) as 0 | 90 | 180 | 270))
                   }
-                  className="h-12 rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
+                  className="min-h-[48px] rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition active:scale-[0.99]"
                   title="Tocar para rotar datos de J1"
                 >
                   <span
                     style={{ transform: `rotate(${playerRotations[0]}deg)` }}
-                    className="text-[11px] font-black text-slate-200 inline-flex items-center gap-1 transition-transform"
+                    className="text-xs font-black text-slate-200 inline-flex items-center gap-1 transition-transform"
                   >
                     <span>↑ J1 ({playerRotations[0]}°)</span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeDockRotation(dockRotation === 0 ? 180 : 0)}
-                  className="h-7 rounded-md bg-zinc-900 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
-                  title="Tocar para rotar barra inferior"
-                >
-                  <span
-                    style={{ transform: `rotate(${dockRotation}deg)` }}
-                    className="text-[10px] font-bold text-slate-300 transition-transform"
+                {dockPosition === 'bottom' && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeDockPosition('top')}
+                    className="min-h-[40px] rounded-md bg-zinc-900 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
+                    title="Tocar para mover barra arriba"
                   >
-                    Barra inferior ({dockRotation}°)
-                  </span>
-                </button>
+                    <span className="text-[11px] font-bold text-slate-300">
+                      Barra: Abajo (tocar para subir)
+                    </span>
+                  </button>
+                )}
               </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeDockIconRotation((((dockIconRotation + 90) % 360) as 0 | 90 | 180 | 270))
+                }
+                className="min-h-[44px] w-full rounded-xl bg-zinc-900 border border-zinc-700 hover:border-amber-400/60 text-xs font-bold text-slate-200 flex items-center justify-center gap-2 active:scale-95 transition"
+              >
+                <span
+                  style={{ transform: `rotate(${dockIconRotation}deg)` }}
+                  className="inline-block text-amber-300 transition-transform"
+                >
+                  ↑
+                </span>
+                <span>Rotar íconos de barra ({dockIconRotation}°)</span>
+              </button>
+
               <p className="text-[11px] text-slate-400">
-                Toca cada bloque en la vista previa para rotar 90° los datos del jugador o 180° la barra inferior.
+                Toca J1 o J2 para rotar sus paneles, la barra para moverla arriba/abajo, o rota sus íconos 90°.
               </p>
+            </section>
+
+            {/* Arena Background Theme Selector */}
+            <section className="cyber-card rounded-xl p-4 flex flex-col gap-2.5">
+              <h3 className="text-sm font-bold text-slate-100">Fondo del Panel</h3>
+              <div className="grid grid-cols-3 gap-2">
+                {DUEL_BACKGROUNDS.map((bg) => {
+                  const active = background === bg.id;
+                  return (
+                    <button
+                      key={bg.id}
+                      type="button"
+                      onClick={() => onChangeBackground(bg.id)}
+                      className={`min-h-[48px] rounded-xl border p-1.5 flex flex-col items-center justify-center gap-1 active:scale-95 transition ${
+                        active
+                          ? 'border-amber-400/80 ring-1 ring-amber-400/50'
+                          : 'border-zinc-800 hover:border-zinc-600'
+                      }`}
+                    >
+                      <span
+                        className={`w-full h-5 rounded-md border border-zinc-700/70 ${bg.className}`}
+                      />
+                      <span
+                        className={`text-[11px] font-bold ${
+                          active ? 'text-amber-200' : 'text-slate-300'
+                        }`}
+                      >
+                        {bg.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </section>
 
             {/* Optional Per-Turn / Phase Timer */}
@@ -266,22 +326,39 @@ export function DuelToolsDrawer({
             </div>
           </div>
 
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between text-[11px] text-slate-300">
-              <span>Retraso visual daño</span>
-              <span className="tabular-nums font-bold">{audio.damageDelayMs} ms</span>
+          <div className="flex flex-col gap-2 pt-1 border-t border-zinc-800">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-300">Retraso visual (audio custom)</span>
+              <button
+                type="button"
+                onClick={() =>
+                  commitAudio({
+                    ...audio,
+                    damageDelayMs: audio.damageDelayMs > 0 ? 0 : 800,
+                  })
+                }
+                className={`min-h-[36px] px-3 py-1 rounded-full text-[11px] font-bold border shrink-0 transition ${
+                  audio.damageDelayMs > 0
+                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                    : 'bg-zinc-900 border-zinc-700 text-slate-400'
+                }`}
+              >
+                {audio.damageDelayMs > 0 ? `${audio.damageDelayMs} ms` : 'Desactivado'}
+              </button>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={3000}
-              step={100}
-              value={audio.damageDelayMs}
-              onChange={(e) =>
-                commitAudio({ ...audio, damageDelayMs: Number(e.target.value) })
-              }
-              className="accent-cyan-400"
-            />
+            {audio.damageDelayMs > 0 && (
+              <input
+                type="range"
+                min={100}
+                max={3000}
+                step={100}
+                value={audio.damageDelayMs}
+                onChange={(e) =>
+                  commitAudio({ ...audio, damageDelayMs: Number(e.target.value) })
+                }
+                className="accent-amber-400 w-full h-7"
+              />
+            )}
           </div>
 
           <div className="flex flex-col gap-2 pt-1 border-t border-cyan-400/10">
@@ -337,7 +414,7 @@ export function DuelToolsDrawer({
                 void audioEngineRef.current?.ensureResumed();
                 audioEngineRef.current?.playDamage(audio);
               }}
-              className="py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold"
+              className="min-h-[44px] py-2 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold active:scale-95 transition"
             >
               Probar Daño
             </button>
@@ -347,7 +424,7 @@ export function DuelToolsDrawer({
                 void audioEngineRef.current?.ensureResumed();
                 audioEngineRef.current?.playHeal(audio);
               }}
-              className="py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold"
+              className="min-h-[44px] py-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold active:scale-95 transition"
             >
               Probar Salud
             </button>
@@ -356,17 +433,52 @@ export function DuelToolsDrawer({
           </div>
         </div>
 
-        <div className="flex justify-end pt-2 border-t border-zinc-800">
-          <button
-            type="button"
-            onClick={() => onClose()}
-            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5"
-          >
-            <CheckIcon className="w-4 h-4" />
-            <span>Guardar</span>
-          </button>
-        </div>
+        {confirmResetAll ? (
+          <div className="flex flex-col gap-2.5 pt-3 border-t border-zinc-800">
+            <p className="text-xs text-rose-200 font-semibold">
+              ¿Restablecer orientación de mesa, temporizador y ajustes de audio a valores por defecto?
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetAll(false)}
+                className="min-h-[44px] py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-slate-300 active:scale-95 transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetAllOptions();
+                  setConfirmResetAll(false);
+                }}
+                className="min-h-[44px] py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-black text-white active:scale-95 transition"
+              >
+                Confirmar restablecer
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setConfirmResetAll(true)}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-900 border border-rose-500/40 hover:border-rose-400 text-rose-300 text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+            >
+              <ResetIcon className="w-4 h-4" />
+              <span>Restablecer todo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onClose()}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 active:scale-95 transition"
+            >
+              <CheckIcon className="w-4 h-4" />
+              <span>Guardar</span>
+            </button>
+          </div>
+        )}
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

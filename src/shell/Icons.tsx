@@ -196,3 +196,14 @@ export const CheckIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
     <path d="M5 13l4 4L19 7" />
   </svg>
 );
+
+export const BrokenHeartIcon: React.FC<IconProps> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    {/* Left split heart half with drip */}
+    <path d="M11.1 5.6C9.6 3.5 6.4 3.2 4.5 5.1c-2 2-2 5.3 0 7.4l2.1 2.1v2.6a1.1 1.1 0 0 0 2.2 0v-.7l2.2 1.9v-3.5l-1.5-1.9 1.9-2.2-1.7-1.9 1.4-3.3z" />
+    {/* Right split heart half with drips */}
+    <path d="M12.9 5.6l-1.3 3.1 1.7 2-1.9 2.2 1.4 1.8v3.7l1.8-1.5v3a1.2 1.2 0 0 0 2.4 0v-4.8l.9-.9v2.2a1 1 0 0 0 2 0v-4.2c1.6-2 1.5-5-.4-6.9-1.9-1.9-5.1-1.6-6.6.3z" />
+    {/* Falling droplet */}
+    <circle cx="9.6" cy="20.4" r="1.15" />
+  </svg>
+);
