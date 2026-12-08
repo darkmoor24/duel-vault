@@ -30,3 +30,10 @@
   - Bundle or reference Konami/third-party TCG trademarks, logos, external card APIs, or copyrighted audio (`assets/sfx.mp3` stays gitignored).
   - Fetch Tesseract worker/WASM/traineddata from external CDNs (jsDelivr).
   - Commit secrets, private Ed25519 signing keys, `node_modules/`, or `dist/`.
+
+## Skill Orchestration & Agent Rules
+- **Commits:** Only run `git commit` when the user explicitly asks to commit.
+- **Context & Token Efficiency:** Apply `context-engineering` + `graphify` (query `graphify-out/graph.json` first instead of reading whole directories; read only exact files/line ranges needed).
+- **Planning & Clarification:** Route by phase using `using-agent-skills` / `agent-skills`. Use `interview-me`, `idea-refine`, `spec-driven-development`, and `generative_ui` (interactive HTML mockups) before major or ambiguous changes.
+- **UI, HUD & Game Feel:** Automatically load `.agents/skills/duel-vault-ui/SKILL.md`, combining `ui-ux-pro-max`, `frontend-ui-engineering`, `game-ui-design` (HUD, ignoring gamepad/4K TV), and selectively `antigravity-design-expert` (pure CSS 3D/glassmorphism, no runtime animation libs without approval), `improving-game-quality` (VFX, particles, shake, safe margins — ignore arcade `config.json`), and `game-development` (tactile interaction/gesture physics — no canvas/3D engines).
+- **Execution & Performance:** Deliver in thin verifiable slices (`incremental-implementation`), keep diffs minimal (`ponytail` + `code-simplification`), and animate GPU-composited properties (`performance-optimization`).

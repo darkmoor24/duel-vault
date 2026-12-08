@@ -18,6 +18,16 @@
   }
 }
 
+html[data-ui-scale='sm'] {
+  font-size: 14px;
+}
+html[data-ui-scale='md'] {
+  font-size: 16px;
+}
+html[data-ui-scale='lg'] {
+  font-size: 18px;
+}
+
 .safe-pt {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -546,10 +556,19 @@
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   border-radius: 9999px;
+  transform: translateZ(4px);
 }
 
 .coin-face-back {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(4px);
+}
+
+.coin-edge-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: linear-gradient(145deg, #b45309, #78350f, #475569);
+  pointer-events: none;
 }
 
 @keyframes coin-spin-cara {

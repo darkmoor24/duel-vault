@@ -43,8 +43,9 @@ through the full engineering skill chain while minimizing token spend and respec
 - **`ponytail`** + **`code-simplification`**: smallest complete diff that solves the ask, zero speculative wrappers, preserve exact behavior when refactoring.
 - **`performance-optimization`**: animate only GPU-composited properties (`transform`, `opacity`), avoid layout thrash or continuous `box-shadow`/`filter` animations, and keep `vite-plugin-pwa` precache lean.
 
-### Explicitly Excluded (Do NOT Activate)
-- **`improving-game-quality`** and **`game-development`** (arcade canvas / game-engine skills; not applicable to this React + Tailwind PWA).
+### Selective Game-Feel & Tactile Interaction
+- **`improving-game-quality`**: Use selectively for combat VFX, particles, impact shake, and safe viewport margins (ignore arcade `config.json` A/B/X/Y rules).
+- **`game-development`**: Use selectively for tactile interaction loops and gesture physics (e.g., draggable/flickable coin/controls) — do NOT introduce canvas/3D engines (Phaser/PixiJS/Three.js).
 
 ## Phase 3 — Project Guardrails
 

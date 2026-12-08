@@ -83,6 +83,13 @@ export function CoinModal({
               <CoinIcon className="w-8 h-8" />
               <span className="text-xs tracking-[0.2em] uppercase mt-1">Cara</span>
             </div>
+            {[-3, -2, -1, 0, 1, 2, 3].map((z) => (
+              <div
+                key={z}
+                className="coin-edge-layer"
+                style={{ transform: `translateZ(${z}px)` }}
+              />
+            ))}
             <div className="coin-face coin-face-back coin-rim-silver flex flex-col items-center justify-center text-slate-950 font-black">
               <CounterCrystalIcon className="w-8 h-8" />
               <span className="text-xs tracking-[0.2em] uppercase mt-1">Cruz</span>
@@ -115,6 +122,35 @@ export function DiceModal({
   diceRolling: boolean;
   onRoll: () => void;
 }) {
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (diceRolling) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    setDragging(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current || diceRolling) return;
+    const dx = Math.max(-48, Math.min(48, e.clientX - dragStartRef.current.x));
+    const dy = Math.max(-48, Math.min(48, e.clientY - dragStartRef.current.y));
+    setDragOffset({ x: dx, y: dy });
+  };
+
+  const handlePointerUp = () => {
+    if (!dragStartRef.current) return;
+    const dist = Math.hypot(dragOffset.x, dragOffset.y);
+    dragStartRef.current = null;
+    setDragging(false);
+    setDragOffset({ x: 0, y: 0 });
+    if (dist >= 24 && !diceRolling) {
+      onRoll();
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -122,7 +158,7 @@ export function DiceModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-xs border border-cyan-400/30 rounded-2xl p-5 flex flex-col items-center gap-4">
+      <div className="cyber-drawer w-full max-w-xs border border-zinc-700 rounded-2xl p-5 flex flex-col items-center gap-4">
         <div className="w-full flex items-center justify-between">
           <h2 className="font-black text-sm text-slate-100">Lanzar dado - 6 caras</h2>
           <button
@@ -131,17 +167,27 @@ export function DiceModal({
             aria-label="Cerrar dado"
             className="cyber-ring-btn-sm"
           >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
+            <span className="w-8 h-8 rounded-full bg-zinc-900 flex items-center justify-center text-slate-300">
               <CloseIcon className="w-4 h-4" />
             </span>
           </button>
         </div>
 
-        <div className="coin-stage flex flex-col items-center py-4">
+        <div
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          style={{
+            transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)`,
+          }}
+          className="coin-stage flex flex-col items-center py-5 px-10 touch-none cursor-grab active:cursor-grabbing select-none transition-transform duration-150"
+        >
           <div
             className="dice-cube-3d"
             style={{
-              transform: `rotateX(${diceRollKey * 360}deg) rotateY(${diceRollKey * 360}deg) ${
+              transition: dragging ? 'none' : undefined,
+              transform: `rotateX(${diceRollKey * 360 - dragOffset.y * 1.4}deg) rotateY(${diceRollKey * 360 + dragOffset.x * 1.4}deg) ${
                 CUBE_FACE_ROTATIONS[diceValue] ?? CUBE_FACE_ROTATIONS[1]
               }`,
             }}
@@ -154,22 +200,17 @@ export function DiceModal({
           </div>
           <div
             key={`sh-${diceRollKey}`}
-            className="w-14 h-2.5 rounded-full bg-cyan-400/30 blur-[2px] mt-5 animate-dice-shadow"
+            className="w-14 h-2.5 rounded-full bg-zinc-400/30 blur-[2px] mt-5 animate-dice-shadow"
           />
         </div>
 
-        <p className="text-sm font-black text-cyan-200 h-5">
+        <p className="text-sm font-black text-amber-300 h-5">
           {diceRolling ? 'Rodando...' : `Resultado: ${diceValue}`}
         </p>
 
-        <button
-          type="button"
-          disabled={diceRolling}
-          onClick={onRoll}
-          className="w-full py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-black text-xs"
-        >
-          Lanzar dado
-        </button>
+        <p className="text-[11px] font-semibold text-slate-400 text-center">
+          Arrastra el dado para lanzar
+        </p>
       </div>
     </div>
   );

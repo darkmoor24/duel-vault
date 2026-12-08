@@ -65,6 +65,25 @@ export function SettingsModal({
   const [licenseInput, setLicenseInput] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [uiScale, setUiScale] = useState<'sm' | 'md' | 'lg'>(() => {
+    try {
+      const saved = globalThis.localStorage?.getItem('duel-vault-ui-scale-v1');
+      if (saved === 'sm' || saved === 'lg') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'md';
+  });
+
+  const handleUiScaleChange = (next: 'sm' | 'md' | 'lg') => {
+    setUiScale(next);
+    document.documentElement.dataset.uiScale = next;
+    try {
+      globalThis.localStorage?.setItem('duel-vault-ui-scale-v1', next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -150,8 +169,8 @@ export function SettingsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[90dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-4 safe-pb">
-        <div className="flex items-center justify-between border-b border-cyan-400/15 pb-3">
+      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[90dvh] overflow-y-auto cyber-scrollbar border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 pb-7 sm:pb-6 flex flex-col gap-4 safe-pb">
+        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h2 className="font-black text-base tracking-wide text-slate-100">
             Respaldo y Licencia
           </h2>
@@ -161,11 +180,43 @@ export function SettingsModal({
             aria-label="Cerrar ajustes"
             className="cyber-ring-btn-sm"
           >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300 hover:text-white">
+            <span className="w-8 h-8 rounded-full bg-zinc-900 flex items-center justify-center text-slate-300 hover:text-white">
               <CloseIcon className="w-4 h-4" />
             </span>
           </button>
         </div>
+
+        {/* Tamaño de interfaz */}
+        <section className="cyber-card flex flex-col gap-2.5 rounded-xl p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-100">Tamaño de interfaz</h3>
+            <span className="text-xs text-slate-400">
+              {uiScale === 'sm' ? 'Compacto' : uiScale === 'lg' ? 'Grande' : 'Normal'}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['sm', 'Compacto'],
+                ['md', 'Normal'],
+                ['lg', 'Grande'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleUiScaleChange(key)}
+                className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${
+                  uiScale === key
+                    ? 'bg-zinc-800 border-amber-400/70 text-amber-200'
+                    : 'bg-zinc-900/70 border-zinc-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
 
         {/* Respaldo ZIP 2 toques */}
         <section className="cyber-card flex flex-col gap-2.5 rounded-xl p-4">
@@ -302,29 +353,48 @@ export function SettingsModal({
         <div className="flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
           <button
             type="button"
-            onClick={() => setAboutOpen((v) => !v)}
+            onClick={() => setAboutOpen(true)}
             className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs font-semibold text-slate-300"
           >
             Acerca de
           </button>
-          <span className="text-[11px] text-slate-500">Duel Vault PWA v2</span>
+          <span className="text-[11px] text-slate-500">Duel Vault v2</span>
         </div>
+      </div>
 
-        {aboutOpen && (
-          <section className="cyber-card flex flex-col gap-1.5 text-xs text-slate-300 rounded-xl p-3.5">
-            <p className="font-semibold text-slate-100">Aviso de no afiliación y Licencias</p>
-            <p>
-              Duel Vault es una herramienta genérica independiente para juegos de cartas coleccionables
+      {aboutOpen && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAboutOpen(false);
+          }}
+        >
+          <div className="cyber-drawer w-full max-w-xs border border-zinc-700 rounded-2xl p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
+              <h3 className="font-black text-sm text-slate-100">Acerca de</h3>
+              <button
+                type="button"
+                onClick={() => setAboutOpen(false)}
+                aria-label="Cerrar acerca de"
+                className="cyber-ring-btn-sm"
+              >
+                <span className="w-7 h-7 rounded-full bg-zinc-900 flex items-center justify-center text-slate-300 hover:text-white">
+                  <CloseIcon className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Duel Vault v2 es una herramienta independiente para juegos de cartas coleccionables
               (TCG). No está afiliada, patrocinada ni respaldada por ningún editor oficial. Todas las
               fotos y audios cargados pertenecen al usuario.
             </p>
-            <p className="text-slate-400">
-              OCR local impulsado por Tesseract.js y tessdata (Licencia Apache 2.0) + React, Vite,
-              Tailwind CSS e idb (Licencia MIT).
+            <p className="text-[11px] text-slate-400 leading-relaxed border-t border-zinc-800 pt-2.5">
+              Licencias de terceros: Tesseract.js y tessdata (Licencia Apache 2.0) y componentes de
+              código abierto bajo Licencia MIT.
             </p>
-          </section>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

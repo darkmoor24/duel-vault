@@ -13,8 +13,9 @@ import {
 } from '../core/types';
 
 export const DUEL_PHASES: readonly DuelPhase[] = ['DP', 'SP', 'MP1', 'BP', 'MP2', 'EP'];
+export const TURN_1_PHASES: readonly DuelPhase[] = ['DP', 'SP', 'MP1', 'EP'];
 
-export const DRAW_PHASE_SECONDS = 25;
+export const DRAW_PHASE_SECONDS = 15;
 export const MAX_PLAYER_COUNTER = 99;
 
 export const BAR_PALETTE: readonly string[] = [
@@ -314,11 +315,12 @@ export function endTurn(state: DuelSessionState): DuelSessionState {
 }
 
 export function advancePhase(state: DuelSessionState): DuelSessionState {
-  const idx = DUEL_PHASES.indexOf(state.turn.phase);
-  if (idx === -1 || idx === DUEL_PHASES.length - 1) {
+  const phases = state.turn.number === 1 ? TURN_1_PHASES : DUEL_PHASES;
+  const idx = phases.indexOf(state.turn.phase);
+  if (idx === -1 || idx === phases.length - 1) {
     return endTurn(state);
   }
-  const nextPhase = DUEL_PHASES[idx + 1]!;
+  const nextPhase = phases[idx + 1]!;
   return { ...state, turn: { ...state.turn, phase: nextPhase } };
 }
 

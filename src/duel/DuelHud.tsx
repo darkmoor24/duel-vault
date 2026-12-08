@@ -122,6 +122,7 @@ export function DuelDock({
   audio,
   commitAudio,
   duelActive,
+  dockRotation,
   onStartOrFinishDuel,
   onCoin,
   onDice,
@@ -133,6 +134,7 @@ export function DuelDock({
   audio: DuelAudioSettings;
   commitAudio: (next: DuelAudioSettings) => void;
   duelActive: boolean;
+  dockRotation: 0 | 180;
   onStartOrFinishDuel: () => unknown;
   onCoin: () => unknown;
   onDice: () => unknown;
@@ -142,7 +144,10 @@ export function DuelDock({
 }) {
   return (
     <footer className="shrink-0 z-20 px-2 py-1.5">
-      <div className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+      <div
+        style={{ transform: dockRotation ? `rotate(${dockRotation}deg)` : undefined }}
+        className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar transition-transform duration-300"
+      >
         {/* Iniciar Duelo -> Finalizar duelo */}
         <button
           type="button"

@@ -11,9 +11,10 @@ export interface DuelToolsDrawerProps {
   commitSession: (next: DuelSessionState) => void;
   timerRemainingSec: number;
   onResetTimers: () => void;
-  flipTopPlayer: boolean;
-  onToggleFlip: (flip: boolean) => void;
-  isLandscapeLayout: boolean;
+  playerRotations: [0 | 90 | 180 | 270, 0 | 90 | 180 | 270];
+  onChangePlayerRotation: (idx: 0 | 1, deg: 0 | 90 | 180 | 270) => void;
+  dockRotation: 0 | 180;
+  onChangeDockRotation: (deg: 0 | 180) => void;
   audio: DuelAudioSettings;
   commitAudio: (next: DuelAudioSettings) => void;
   customAudioName: string | null;
@@ -30,9 +31,10 @@ export function DuelToolsDrawer({
   commitSession,
   timerRemainingSec,
   onResetTimers,
-  flipTopPlayer,
-  onToggleFlip,
-  isLandscapeLayout,
+  playerRotations,
+  onChangePlayerRotation,
+  dockRotation,
+  onChangeDockRotation,
   audio,
   commitAudio,
   customAudioName,
@@ -68,37 +70,75 @@ export function DuelToolsDrawer({
         </div>
 
         <div className="grid grid-cols-1 sm:landscape:grid-cols-2 md:grid-cols-2 gap-3.5 items-start">
-          {/* Left Column: Layout + Turn/Phase Timer + Manual Turn */}
+          {/* Left Column: Layout Preview + Global Timer */}
           <div className="flex flex-col gap-3.5">
-            {!isLandscapeLayout && (
-              <section className="cyber-card rounded-xl p-4 flex flex-col gap-2.5">
-                <h3 className="text-sm font-bold text-cyan-100">Layout de Mesa</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onToggleFlip(true)}
-                    className={`py-2 px-2 rounded-xl border text-xs font-bold transition ${
-                      flipTopPlayer
-                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
-                        : 'bg-slate-900 border-slate-800 text-slate-400'
-                    }`}
+            <section className="cyber-card rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-100">Orientación de Mesa</h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangePlayerRotation(0, 0);
+                    onChangePlayerRotation(1, 0);
+                    onChangeDockRotation(0);
+                  }}
+                  className="text-[11px] text-amber-300 hover:underline font-semibold"
+                >
+                  Restablecer
+                </button>
+              </div>
+
+              {/* Interactive Mini Layout Preview */}
+              <div className="rounded-xl bg-zinc-950/90 border border-zinc-800 p-2.5 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangePlayerRotation(1, (((playerRotations[1] + 90) % 360) as 0 | 90 | 180 | 270))
+                  }
+                  className="h-12 rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
+                  title="Tocar para rotar datos de J2"
+                >
+                  <span
+                    style={{ transform: `rotate(${playerRotations[1]}deg)` }}
+                    className="text-[11px] font-black text-amber-300 inline-flex items-center gap-1 transition-transform"
                   >
-                    Frente a frente (180°)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleFlip(false)}
-                    className={`py-2 px-2 rounded-xl border text-xs font-bold transition ${
-                      !flipTopPlayer
-                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
-                        : 'bg-slate-900 border-slate-800 text-slate-400'
-                    }`}
+                    <span>↑ J2 ({playerRotations[1]}°)</span>
+                  </span>
+                </button>
+                <div className="h-1 w-full rounded-full bg-zinc-800" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangePlayerRotation(0, (((playerRotations[0] + 90) % 360) as 0 | 90 | 180 | 270))
+                  }
+                  className="h-12 rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
+                  title="Tocar para rotar datos de J1"
+                >
+                  <span
+                    style={{ transform: `rotate(${playerRotations[0]}deg)` }}
+                    className="text-[11px] font-black text-slate-200 inline-flex items-center gap-1 transition-transform"
                   >
-                    Mismo lado (0°)
-                  </button>
-                </div>
-              </section>
-            )}
+                    <span>↑ J1 ({playerRotations[0]}°)</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDockRotation(dockRotation === 0 ? 180 : 0)}
+                  className="h-7 rounded-md bg-zinc-900 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition"
+                  title="Tocar para rotar barra inferior"
+                >
+                  <span
+                    style={{ transform: `rotate(${dockRotation}deg)` }}
+                    className="text-[10px] font-bold text-slate-300 transition-transform"
+                  >
+                    Barra inferior ({dockRotation}°)
+                  </span>
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Toca cada bloque en la vista previa para rotar 90° los datos del jugador o 180° la barra inferior.
+              </p>
+            </section>
 
             {/* Optional Per-Turn / Phase Timer */}
             <section className="cyber-card rounded-xl p-4 flex flex-col gap-3">

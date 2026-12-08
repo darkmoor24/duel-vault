@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DRAW_PHASE_SECONDS,
   adjustPlayerCounter,
@@ -66,7 +66,45 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(max-height: 500px)').matches;
   });
-  const [flipTopPlayer, setFlipTopPlayer] = useState(false);
+  const [playerRotations, setPlayerRotations] = useState<[0 | 90 | 180 | 270, 0 | 90 | 180 | 270]>(() => {
+    try {
+      const raw = globalThis.localStorage?.getItem('duel-vault-layout-v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { p?: [number, number] };
+        if (Array.isArray(parsed.p) && parsed.p.length === 2) {
+          const valid = (v: number): 0 | 90 | 180 | 270 =>
+            v === 90 || v === 180 || v === 270 ? v : 0;
+          return [valid(parsed.p[0]), valid(parsed.p[1])];
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [0, 0];
+  });
+  const [dockRotation, setDockRotation] = useState<0 | 180>(() => {
+    try {
+      const raw = globalThis.localStorage?.getItem('duel-vault-layout-v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { d?: number };
+        if (parsed.d === 180) return 180;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 0;
+  });
+
+  const persistLayout = useCallback(
+    (p: [0 | 90 | 180 | 270, 0 | 90 | 180 | 270], d: 0 | 180) => {
+      try {
+        globalThis.localStorage?.setItem('duel-vault-layout-v1', JSON.stringify({ p, d }));
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [],
+  );
 
   // VFX states
   const [vfx, setVfx] = useState<[CombatVfxState | null, CombatVfxState | null]>([null, null]);
@@ -456,19 +494,6 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     commitSession(next);
   };
 
-  // Undo & Reset with Confirmation
-  const isDuelDirty = useMemo(() => {
-    return (
-      session.players[0].lp !== 8000 ||
-      session.players[1].lp !== 8000 ||
-      (session.players[0].counter ?? 0) !== 0 ||
-      (session.players[1].counter ?? 0) !== 0 ||
-      session.turn.number > 1 ||
-      session.turn.phase !== 'DP' ||
-      session.history.length > 0
-    );
-  }, [session]);
-
   const executeUndo = () => {
     if (session.history.length === 0) return;
     cancelPlayerVisuals(0);
@@ -496,11 +521,11 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     setConfirmAction(null);
   };
 
-  // Start Duel Flow
+  // Start Duel Flow (only ask confirm if a duel is actually active)
   const openStartDuelFlow = () => {
     void audioEngineRef.current?.ensureResumed();
     setStartFlow({
-      step: isDuelDirty ? 'confirm' : 'call',
+      step: duelActive ? 'confirm' : 'call',
       caller: 0,
       calledSide: 'Cara',
       outcome: 'Cara',
@@ -629,9 +654,8 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       session={session}
       duelActive={duelActive}
       lpValue={displayLp[idx]}
-      isLandscapeLayout={isLandscapeLayout}
       isShortViewport={isShortViewport}
-      flipTopPlayer={flipTopPlayer}
+      contentRotation={playerRotations[idx]}
       activeVfx={vfx[idx]}
       spark={counterSpark[idx]}
       shaking={shaking[idx]}
@@ -687,6 +711,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         audio={audio}
         commitAudio={commitAudio}
         duelActive={duelActive}
+        dockRotation={dockRotation}
         onStartOrFinishDuel={() => {
           if (duelActive) {
             setSummaryOpen(true);
@@ -848,9 +873,20 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
             setPlayerTimers([base, base]);
             commitSession({ ...session, timer: base });
           }}
-          flipTopPlayer={flipTopPlayer}
-          onToggleFlip={setFlipTopPlayer}
-          isLandscapeLayout={isLandscapeLayout}
+          playerRotations={playerRotations}
+          onChangePlayerRotation={(idx, deg) => {
+            setPlayerRotations((prev) => {
+              const next: [0 | 90 | 180 | 270, 0 | 90 | 180 | 270] = [...prev];
+              next[idx] = deg;
+              persistLayout(next, dockRotation);
+              return next;
+            });
+          }}
+          dockRotation={dockRotation}
+          onChangeDockRotation={(deg) => {
+            setDockRotation(deg);
+            persistLayout(playerRotations, deg);
+          }}
           audio={audio}
           commitAudio={commitAudio}
           customAudioName={customAudioName}

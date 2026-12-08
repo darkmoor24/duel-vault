@@ -18,9 +18,8 @@ export interface PlayerStageProps {
   session: DuelSessionState;
   duelActive: boolean;
   lpValue: number;
-  isLandscapeLayout: boolean;
   isShortViewport: boolean;
-  flipTopPlayer: boolean;
+  contentRotation: 0 | 90 | 180 | 270;
   activeVfx: CombatVfxState | null | undefined;
   spark: CounterSparkState | null | undefined;
   shaking: boolean;
@@ -35,9 +34,8 @@ export function PlayerStage({
   session,
   duelActive,
   lpValue,
-  isLandscapeLayout,
   isShortViewport,
-  flipTopPlayer,
+  contentRotation,
   activeVfx,
   spark,
   shaking,
@@ -50,7 +48,6 @@ export function PlayerStage({
   const isActive = session.turn.activePlayer === idx;
   const isCritical = lpValue <= 2000;
   const lpPercent = Math.max(0, Math.min(100, (lpValue / 8000) * 100));
-  const rotated = !isLandscapeLayout && idx === 1 && flipTopPlayer;
   const countVal = player.counter ?? 0;
   const countLabel = player.counterLabel || 'Cont.';
   const playerLabel = idx === 0 ? 'J1' : 'J2';
@@ -73,7 +70,7 @@ export function PlayerStage({
           : isActive && duelActive
             ? 'player-active-highlight'
             : 'opacity-90'
-      } ${shaking ? 'animate-arena-shake' : ''} ${rotated ? 'rotate-180' : ''}`}
+      } ${shaking ? 'animate-arena-shake' : ''}`}
     >
       {/* Active Turn or Critical Red Accent Rail + Corner Brackets */}
       {((isActive && duelActive) || isCritical) && (
@@ -144,33 +141,32 @@ export function PlayerStage({
         </svg>
       )}
 
-      {/* Transient Damage VFX: Impact Flash + Kinetic Slash + Crack Spread + Falling Shards */}
+      {/* Transient Damage VFX: Seamless Curved Plasma Slash + Smooth Cracks + Shards */}
       {activeVfx?.type === 'damage' && (
         <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(244,63,94,0.45)_0%,rgba(190,18,60,0.2)_52%,transparent_80%)] animate-damage-flash" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(244,63,94,0.42)_0%,rgba(190,18,60,0.18)_52%,transparent_80%)] animate-damage-flash" />
           <svg viewBox="0 0 200 120" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
+            <defs>
+              <linearGradient id={`slashGrad-${idx}`} x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#f43f5e" stopOpacity="0" />
+                <stop offset="35%" stopColor="#fda4af" stopOpacity="0.95" />
+                <stop offset="55%" stopColor="#ffffff" stopOpacity="1" />
+                <stop offset="100%" stopColor="#f43f5e" stopOpacity="0" />
+              </linearGradient>
+            </defs>
             <path
-              d="M28 104 L172 16"
-              fill="none"
-              stroke="#fff1f2"
-              strokeWidth="4"
-              strokeLinecap="round"
-              className="animate-impact-slash drop-shadow-[0_0_12px_rgba(244,63,94,0.95)]"
+              d="M22 106 Q102 52 178 14 Q106 62 22 106 Z"
+              fill={`url(#slashGrad-${idx})`}
+              className="animate-impact-slash drop-shadow-[0_0_14px_rgba(244,63,94,0.95)]"
             />
             <path
-              d="M100 14 L86 38 L108 54 L90 78 L106 104"
+              d="M100 16 Q90 36 104 54 T96 102"
               fill="none"
               stroke="#fda4af"
-              strokeWidth="2.2"
+              strokeOpacity="0.7"
+              strokeWidth="1.5"
               strokeLinecap="round"
-              className="animate-crack-spread"
-            />
-            <path
-              d="M86 38 L58 50 L44 68 M108 54 L142 62 L158 84"
-              fill="none"
-              stroke="#fb7185"
-              strokeWidth="1.6"
-              strokeLinecap="round"
+              strokeLinejoin="round"
               className="animate-crack-spread"
             />
           </svg>
@@ -229,8 +225,11 @@ export function PlayerStage({
         </div>
       )}
 
-      {/* Centered Player Column: Name -> LP -> Counter -> Health Bar */}
-      <div className="relative z-10 my-auto flex flex-col items-center justify-center gap-2 sm:gap-2.5 w-full max-w-md mx-auto">
+      {/* Centered Player Column (Individually Rotatable): Name -> LP -> Counter -> Health Bar */}
+      <div
+        style={{ transform: `rotate(${contentRotation}deg)` }}
+        className="relative z-10 my-auto flex flex-col items-center justify-center gap-2 sm:gap-2.5 w-full max-w-md mx-auto transition-transform duration-300"
+      >
         <button
           type="button"
           onClick={(e) => onOpenProfile(e)}

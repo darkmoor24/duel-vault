@@ -69,10 +69,22 @@ describe('duel-panel engine', () => {
     expect(s.history).toHaveLength(50);
   });
 
-  it('advances phases through DP->SP->MP1->BP->MP2->EP and swaps active player on next turn', () => {
+  it('skips BP and MP2 on Turn 1 and uses all 6 phases starting Turn 2', () => {
     let s = defaultDuelSession();
     expect(s.turn).toEqual({ number: 1, activePlayer: 0, phase: 'DP' });
 
+    s = advancePhase(s);
+    expect(s.turn.phase).toBe('SP');
+    s = advancePhase(s);
+    expect(s.turn.phase).toBe('MP1');
+    s = advancePhase(s);
+    expect(s.turn.phase).toBe('EP');
+
+    // Advancing past EP on Turn 1 starts Turn 2 for Player 2
+    s = advancePhase(s);
+    expect(s.turn).toEqual({ number: 2, activePlayer: 1, phase: 'DP' });
+
+    // Turn 2 includes BP and MP2
     s = advancePhase(s);
     expect(s.turn.phase).toBe('SP');
     s = advancePhase(s);
@@ -83,10 +95,8 @@ describe('duel-panel engine', () => {
     expect(s.turn.phase).toBe('MP2');
     s = advancePhase(s);
     expect(s.turn.phase).toBe('EP');
-
-    // Advancing past EP starts turn 2 for Player 2
     s = advancePhase(s);
-    expect(s.turn).toEqual({ number: 2, activePlayer: 1, phase: 'DP' });
+    expect(s.turn).toEqual({ number: 3, activePlayer: 0, phase: 'DP' });
   });
 
   it('computes drift-free timer remaining seconds across pause, resume, and negative clock skew', () => {
@@ -110,8 +120,8 @@ describe('duel-panel engine', () => {
     expect(computeRemainingSec(timer, 1_200_000)).toBe(300);
   });
 
-  it('supports nicknames, generic clamped player counters, and startNewDuel with 25s Draw Phase', () => {
-    expect(DRAW_PHASE_SECONDS).toBe(25);
+  it('supports nicknames, generic clamped player counters, and startNewDuel with 15s Draw Phase', () => {
+    expect(DRAW_PHASE_SECONDS).toBe(15);
     let s = defaultDuelSession();
 
     s = setPlayerName(s, 0, '  Kaelen  ');

@@ -124,6 +124,13 @@ export function DuelStartModal({
                   <CoinIcon className="w-7 h-7" />
                   <span className="text-xs tracking-wider uppercase mt-0.5">Cara</span>
                 </div>
+                {[-3, -2, -1, 0, 1, 2, 3].map((z) => (
+                  <div
+                    key={z}
+                    className="coin-edge-layer"
+                    style={{ transform: `translateZ(${z}px)` }}
+                  />
+                ))}
                 <div className="coin-face coin-face-back bg-gradient-to-br from-cyan-300 to-blue-700 border-2 border-cyan-100/75 shadow-[0_0_20px_rgba(34,211,238,0.65)] flex flex-col items-center justify-center text-slate-950 font-black">
                   <CounterCrystalIcon className="w-7 h-7" />
                   <span className="text-xs tracking-wider uppercase mt-0.5">Cruz</span>
