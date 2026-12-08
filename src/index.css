@@ -737,6 +737,91 @@ button,
    3D BILATERAL COIN & D6 DIE
    =========================== */
 
+.coin-idle {
+  transform: rotateX(18deg) rotateY(-12deg);
+}
+
+[data-rot='90'] {
+  transform: rotate(90deg);
+}
+[data-rot='180'] {
+  transform: rotate(180deg);
+}
+[data-rot='270'] {
+  transform: rotate(270deg);
+}
+
+.arena-accent-rail {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    var(--p-color),
+    #fef08a,
+    var(--p-color),
+    transparent
+  );
+}
+
+.arena-corner-bracket {
+  border-color: var(--p-color);
+}
+
+.player-color-dot {
+  background-color: var(--p-color);
+  box-shadow: 0 0 8px var(--p-color);
+}
+
+.hp-bar-frame {
+  clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 7px 100%, 0 50%);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.75), 0 0 12px -2px var(--p-color);
+}
+
+.hp-bar-inner {
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 50%, calc(100% - 5px) 100%, 5px 100%, 0 50%);
+}
+
+.hp-bar-fill {
+  background-color: var(--p-color);
+  box-shadow: 0 0 14px var(--p-color);
+}
+
+.hp-bar-ticks {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 24%,
+    rgba(0, 0, 0, 0.8) 24%,
+    rgba(0, 0, 0, 0.8) 25%
+  );
+}
+
+.damage-cracks-svg[data-severity='1'] {
+  opacity: 0.58;
+}
+.damage-cracks-svg[data-severity='2'] {
+  opacity: 0.8;
+}
+.damage-cracks-svg[data-severity='3'] {
+  opacity: 0.96;
+}
+
+.heal-vfx-stage {
+  perspective: 560px;
+}
+
+.delay-120 {
+  animation-delay: 120ms;
+}
+.delay-130 {
+  animation-delay: 130ms;
+}
+.delay-170 {
+  animation-delay: 170ms;
+}
+.delay-220 {
+  animation-delay: 220ms;
+}
+
 .coin-stage {
   perspective: 760px;
 }

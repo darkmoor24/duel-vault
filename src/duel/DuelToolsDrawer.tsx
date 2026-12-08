@@ -110,7 +110,7 @@ export function DuelToolsDrawer({
                   title="Tocar para rotar datos de J2"
                 >
                   <span
-                    style={{ transform: `rotate(${playerRotations[1]}deg)` }}
+                    data-rot={playerRotations[1]}
                     className="text-xs font-black text-amber-300 inline-flex items-center gap-1 transition-transform"
                   >
                     <span>↑ J2 ({playerRotations[1]}°)</span>
@@ -126,7 +126,7 @@ export function DuelToolsDrawer({
                   title="Tocar para rotar datos de J1"
                 >
                   <span
-                    style={{ transform: `rotate(${playerRotations[0]}deg)` }}
+                    data-rot={playerRotations[0]}
                     className="text-xs font-black text-slate-200 inline-flex items-center gap-1 transition-transform"
                   >
                     <span>↑ J1 ({playerRotations[0]}°)</span>
@@ -154,7 +154,7 @@ export function DuelToolsDrawer({
                 className="min-h-[44px] w-full rounded-xl bg-zinc-900 border border-zinc-700 hover:border-amber-400/60 text-xs font-bold text-slate-200 flex items-center justify-center gap-2 active:scale-95 transition"
               >
                 <span
-                  style={{ transform: `rotate(${dockIconRotation}deg)` }}
+                  data-rot={dockIconRotation}
                   className="inline-block text-amber-300 transition-transform"
                 >
                   ↑

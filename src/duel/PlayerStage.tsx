@@ -57,12 +57,14 @@ export function PlayerStage({
   const countVal = player.counter ?? 0;
   const countLabel = player.counterLabel || 'Cont.';
   const playerLabel = idx === 0 ? 'J1' : 'J2';
+  const pid = idx === 0 ? 'p1' : 'p2';
   const damageSeverity = player.lp <= 2000 ? 3 : player.lp < 5000 ? 2 : player.lp < 8000 ? 1 : 0;
 
   const accentColor = isCritical ? '#f43f5e' : player.barColor;
 
   return (
     <section
+      id={`duel-stage-${pid}`}
       key={idx}
       onClick={() => {
         if (duelActive) onOpenLp();
@@ -81,28 +83,11 @@ export function PlayerStage({
       {/* Active Turn Accent Rail + Corner Brackets (ONLY for the active turn player) */}
       {isActive && duelActive && (
         <>
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 h-[3px] animate-edge-shimmer"
-            style={{
-              backgroundImage: `linear-gradient(90deg, transparent, ${accentColor}, #fef08a, ${accentColor}, transparent)`,
-            }}
-          />
-          <div
-            className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 rounded-tl animate-bracket-breath"
-            style={{ borderColor: accentColor }}
-          />
-          <div
-            className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 rounded-tr animate-bracket-breath"
-            style={{ borderColor: accentColor }}
-          />
-          <div
-            className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 rounded-bl animate-bracket-breath"
-            style={{ borderColor: accentColor }}
-          />
-          <div
-            className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 rounded-br animate-bracket-breath"
-            style={{ borderColor: accentColor }}
-          />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[3px] animate-edge-shimmer arena-accent-rail" />
+          <div className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 rounded-tl animate-bracket-breath arena-corner-bracket" />
+          <div className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 rounded-tr animate-bracket-breath arena-corner-bracket" />
+          <div className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 rounded-bl animate-bracket-breath arena-corner-bracket" />
+          <div className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 rounded-br animate-bracket-breath arena-corner-bracket" />
         </>
       )}
 
@@ -111,20 +96,19 @@ export function PlayerStage({
 
       {/* Centered Player Column (Individually Rotatable): Name -> LP -> Counter -> Health Bar */}
       <div
-        style={{ transform: `rotate(${contentRotation}deg)` }}
+        id={`duel-content-${pid}`}
+        data-rot={contentRotation}
         className="relative z-10 my-auto flex flex-col items-center justify-center gap-2 sm:gap-2.5 w-full max-w-md mx-auto transition-transform duration-300"
       >
         <button
+          id={`duel-profile-btn-${pid}`}
           type="button"
           onClick={(e) => onOpenProfile(e)}
           className="flex items-center gap-1.5 px-3.5 min-h-[40px] py-1.5 rounded-full bg-zinc-950/80 border border-zinc-700 hover:border-zinc-500 active:scale-95 transition max-w-[82%]"
         >
           <span
-            className="w-2.5 h-2.5 rounded-full shrink-0"
-            style={{
-              backgroundColor: player.barColor,
-              boxShadow: `0 0 8px ${player.barColor}`,
-            }}
+            className="w-2.5 h-2.5 rounded-full shrink-0 player-color-dot"
+            style={{ '--p-color': player.barColor } as React.CSSProperties}
           />
           <span className="text-xs font-black tracking-wide text-slate-100 truncate">
             {player.name || playerLabel}
@@ -134,6 +118,7 @@ export function PlayerStage({
 
         {/* Center LP Readout */}
         <span
+          id={`duel-lp-${pid}`}
           className={`font-black tabular-nums tracking-tight leading-none ${
             isShortViewport ? 'text-5xl sm:text-6xl' : 'text-6xl sm:text-7xl md:text-8xl'
           } ${isCritical ? 'critical-lp' : 'text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.65)]'}`}
@@ -143,6 +128,7 @@ export function PlayerStage({
 
         {/* Generic 1-Tap Counter Widget (Between LP and Health Bar) */}
         <div
+          id={`duel-counter-${pid}`}
           onClick={(e) => e.stopPropagation()}
           className="relative flex items-center rounded-full bg-slate-950/80 border border-cyan-400/30 p-0.5 shadow-sm shrink-0"
         >
@@ -157,6 +143,7 @@ export function PlayerStage({
             </span>
           )}
           <button
+            id={`duel-counter-dec-${pid}`}
             type="button"
             onClick={(e) => onAdjustCounter(-1, e)}
             disabled={!duelActive || countVal <= 0}
@@ -167,6 +154,7 @@ export function PlayerStage({
           </button>
 
           <button
+            id={`duel-counter-cfg-${pid}`}
             type="button"
             onClick={(e) => {
               if (duelActive) onOpenCounter(e);
@@ -188,6 +176,7 @@ export function PlayerStage({
           </button>
 
           <button
+            id={`duel-counter-inc-${pid}`}
             type="button"
             onClick={(e) => onAdjustCounter(1, e)}
             disabled={!duelActive}
@@ -199,22 +188,9 @@ export function PlayerStage({
         </div>
 
         {/* Sci-Fi HUD Health Bar (Chamfered Frame + Delayed White Catch-up Trail + Specular Sheen) */}
-        <div className="w-full max-w-xs sm:max-w-sm px-1">
-          <div
-            className="relative p-[3px] rounded-md bg-gradient-to-b from-zinc-600/80 via-zinc-900 to-zinc-800 shadow-[0_3px_12px_rgba(0,0,0,0.75)]"
-            style={{
-              clipPath:
-                'polygon(7px 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 7px 100%, 0 50%)',
-              boxShadow: `0 0 12px -2px ${isCritical ? 'rgba(244,63,94,0.65)' : `${player.barColor}55`}`,
-            }}
-          >
-            <div
-              className="relative h-3.5 w-full bg-zinc-950 overflow-hidden"
-              style={{
-                clipPath:
-                  'polygon(5px 0, calc(100% - 5px) 0, 100% 50%, calc(100% - 5px) 100%, 5px 100%, 0 50%)',
-              }}
-            >
+        <div id={`duel-hp-bar-${pid}`} className="w-full max-w-xs sm:max-w-sm px-1">
+          <div className="relative p-[3px] rounded-md bg-gradient-to-b from-zinc-600/80 via-zinc-900 to-zinc-800 hp-bar-frame">
+            <div className="relative h-3.5 w-full bg-zinc-950 overflow-hidden hp-bar-inner">
               {/* Delayed pale-cream catch-up damage trail */}
               <div
                 className="absolute inset-y-0 left-0 bg-amber-100/90 transition-[width] duration-700 ease-out"
@@ -222,24 +198,14 @@ export function PlayerStage({
               />
               {/* Active glossy player-colored health fill */}
               <div
-                className="relative h-full transition-[width] duration-200 ease-out"
-                style={{
-                  width: `${lpPercent}%`,
-                  backgroundColor: isCritical ? '#f43f5e' : player.barColor,
-                  boxShadow: `0 0 14px ${isCritical ? '#f43f5e' : player.barColor}`,
-                }}
+                className="relative h-full transition-[width] duration-200 ease-out hp-bar-fill"
+                style={{ width: `${lpPercent}%` }}
               >
                 <div className="absolute inset-x-0 top-0 h-[42%] bg-gradient-to-b from-white/45 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 h-[28%] bg-gradient-to-t from-black/35 to-transparent" />
               </div>
               {/* Subtle HUD tick marks */}
-              <div
-                className="pointer-events-none absolute inset-0 opacity-25"
-                style={{
-                  backgroundImage:
-                    'repeating-linear-gradient(90deg, transparent 0, transparent 24%, rgba(0,0,0,0.8) 24%, rgba(0,0,0,0.8) 25%)',
-                }}
-              />
+              <div className="pointer-events-none absolute inset-0 opacity-25 hp-bar-ticks" />
             </div>
           </div>
         </div>

@@ -22,12 +22,10 @@ export function PersistentDamageCracks({
     <svg
       viewBox="0 0 200 120"
       preserveAspectRatio="none"
-      className={`pointer-events-none absolute inset-0 w-full h-full ${
+      data-severity={damageSeverity}
+      className={`pointer-events-none absolute inset-0 w-full h-full damage-cracks-svg ${
         isCritical ? 'animate-fissure-critical' : ''
       }`}
-      style={{
-        opacity: damageSeverity === 1 ? 0.58 : damageSeverity === 2 ? 0.8 : 0.96,
-      }}
       aria-hidden="true"
     >
       <defs>
@@ -266,9 +264,9 @@ export function CombatVfxOverlay({
             className="animate-heart-split-right"
           />
           {/* Falling crimson droplets */}
-          <circle cx="46" cy="96" r="4.5" fill="#fda4af" style={{ animationDelay: '120ms' }} className="animate-heart-drip" />
-          <circle cx="62" cy="98" r="3.5" fill="#fb7185" style={{ animationDelay: '220ms' }} className="animate-heart-drip" />
-          <circle cx="79" cy="102" r="4" fill="#f43f5e" style={{ animationDelay: '170ms' }} className="animate-heart-drip" />
+          <circle cx="46" cy="96" r="4.5" fill="#fda4af" className="animate-heart-drip delay-120" />
+          <circle cx="62" cy="98" r="3.5" fill="#fb7185" className="animate-heart-drip delay-220" />
+          <circle cx="79" cy="102" r="4" fill="#f43f5e" className="animate-heart-drip delay-170" />
         </svg>
         <div className="absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl text-amber-200 drop-shadow-[0_3px_16px_rgba(244,63,94,1)] animate-float-damage tabular-nums">
           -{activeVfx.amount}
@@ -280,15 +278,11 @@ export function CombatVfxOverlay({
   return (
     <div
       key={activeVfx.key}
-      style={{ perspective: '560px' }}
-      className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden heal-vfx-stage"
     >
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_62%,rgba(52,211,153,0.42)_0%,rgba(16,185,129,0.16)_48%,transparent_80%)] animate-heal-shimmer" />
       <div className="absolute left-1/2 top-1/2 w-52 h-52 rounded-full border-[3px] border-emerald-300/90 shadow-[0_0_24px_rgba(52,211,153,0.9),inset_0_0_18px_rgba(167,243,208,0.65)] animate-heal-ring-3d" />
-      <div
-        style={{ animationDelay: '130ms' }}
-        className="absolute left-1/2 top-1/2 w-44 h-44 rounded-full border-2 border-amber-200/80 shadow-[0_0_18px_rgba(253,230,138,0.85)] animate-heal-ring-3d"
-      />
+      <div className="absolute left-1/2 top-1/2 w-44 h-44 rounded-full border-2 border-amber-200/80 shadow-[0_0_18px_rgba(253,230,138,0.85)] animate-heal-ring-3d delay-130" />
       {[16, 32, 50, 68, 84].map((leftPct, bIdx) => (
         <div
           key={leftPct}

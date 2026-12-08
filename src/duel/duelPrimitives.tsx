@@ -71,6 +71,7 @@ export function ModalHeader({
 }
 
 export function IconRingButton({
+  id,
   onClick,
   label,
   disabled = false,
@@ -78,6 +79,7 @@ export function IconRingButton({
   rotationDeg = 0,
   children,
 }: {
+  id?: string;
   onClick: () => void;
   label: string;
   disabled?: boolean;
@@ -87,6 +89,7 @@ export function IconRingButton({
 }) {
   return (
     <button
+      id={id}
       type="button"
       disabled={disabled}
       onClick={onClick}
@@ -98,7 +101,7 @@ export function IconRingButton({
         className={`w-10 h-10 rounded-full bg-zinc-950/90 flex items-center justify-center ${iconColorClass}`}
       >
         <span
-          style={rotationDeg ? { transform: `rotate(${rotationDeg}deg)` } : undefined}
+          data-rot={rotationDeg}
           className="inline-flex transition-transform duration-300"
         >
           {children}
@@ -163,9 +166,8 @@ export function Coin3DView({
   return (
     <div
       key={spinKey}
-      style={spinKey === 0 ? { transform: 'rotateX(18deg) rotateY(-12deg)' } : undefined}
       className={`coin-3d ${sizeClass} ${
-        spinKey === 0 ? '' : face === 'Cara' ? 'animate-coin-cara' : 'animate-coin-cruz'
+        spinKey === 0 ? 'coin-idle' : face === 'Cara' ? 'animate-coin-cara' : 'animate-coin-cruz'
       }`}
     >
       <div className="coin-face coin-rim-gold flex flex-col items-center justify-center text-slate-950 font-black">

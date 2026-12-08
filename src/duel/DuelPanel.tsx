@@ -627,7 +627,6 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       commitAudio={commitAudio}
       duelActive={duelActive}
       dockIconRotation={layout.dockIconRotation}
-      onStartOrFinishDuel={handleStartOrFinishDuel}
       onCoin={() =>
         dispatch({
           type: 'MODAL_OPEN',
@@ -650,12 +649,14 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
 
   return (
     <div
+      id="duel-arena"
       className={`flex-1 relative flex flex-col min-h-0 ${getDuelBackgroundClass(
         layout.background,
       )} overflow-hidden safe-pt safe-pb safe-pl safe-pr`}
     >
       {/* Floating Offcanvas Menu Trigger (Always fixed at top-left, 44px touch target) */}
       <button
+        id="duel-menu-btn"
         type="button"
         onClick={(e) => {
           e.stopPropagation();
@@ -687,6 +688,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           dpRemainingSec={dpRemainingSec}
           playerTimersRemaining={playerTimersRemaining}
           onAdvancePhase={handleAdvancePhase}
+          onStartOrFinishDuel={handleStartOrFinishDuel}
         />
         {renderPlayerStage(orderedPlayers[1])}
       </div>

@@ -21,6 +21,7 @@ export function DuelPhaseBar({
   dpRemainingSec,
   playerTimersRemaining,
   onAdvancePhase,
+  onStartOrFinishDuel,
 }: {
   session: DuelSessionState;
   duelActive: boolean;
@@ -28,12 +29,14 @@ export function DuelPhaseBar({
   dpRemainingSec: number;
   playerTimersRemaining: [number, number];
   onAdvancePhase: () => unknown;
+  onStartOrFinishDuel: () => unknown;
 }) {
   const isDp = session.turn.phase === 'DP';
   const fullPhase = PHASE_FULL_LABELS[session.turn.phase];
 
   return (
     <div
+      id="duel-phase-bar"
       className={`relative z-20 shrink-0 flex items-center justify-center ${
         isLandscapeLayout
           ? 'w-28 md:w-32 flex-col py-3 px-2 bg-zinc-950/90 border-x border-zinc-800'
@@ -54,23 +57,43 @@ export function DuelPhaseBar({
           isLandscapeLayout ? 'flex-col justify-center text-center' : 'flex-row w-full justify-between'
         }`}
       >
-        {/* Large Turn & Phase Medallion Circle overlapping both player panels */}
+        {/* Large Turn & Phase Medallion Button (Start / Finish Duel) */}
         <div className={`flex items-center gap-2.5 ${isLandscapeLayout ? 'flex-col' : 'flex-row min-w-0'}`}>
-          <div
+          <button
+            id="duel-turn-circle"
+            type="button"
+            onClick={onStartOrFinishDuel}
+            aria-label={duelActive ? 'Finalizar duelo' : 'Iniciar duelo'}
+            title={duelActive ? `Finalizar duelo · Turno ${session.turn.number} · ${fullPhase}` : 'Iniciar duelo'}
             className={`w-[78px] h-[78px] sm:w-[88px] sm:h-[88px] ${
               isLandscapeLayout ? '-mx-4' : '-my-4'
-            } relative z-30 rounded-full border-2 border-zinc-400/80 bg-zinc-950 shadow-[0_0_24px_rgba(0,0,0,0.85)] flex flex-col items-center justify-center leading-tight shrink-0`}
-            title={`Turno ${session.turn.number} · ${fullPhase}`}
+            } relative z-30 rounded-full border-2 bg-zinc-950 shadow-[0_0_24px_rgba(0,0,0,0.85)] flex flex-col items-center justify-center leading-tight shrink-0 active:scale-95 transition ${
+              duelActive
+                ? 'border-zinc-400/80 hover:border-rose-400/80'
+                : 'border-amber-400/70 hover:border-amber-300'
+            }`}
           >
-            <span className="text-base sm:text-lg font-black text-white tabular-nums">
-              T{session.turn.number}
-            </span>
-            <span className="text-[11px] font-bold text-amber-300 text-center px-1 leading-none mt-0.5">
-              {session.turn.activePlayer === 0 ? 'J1' : 'J2'}
-            </span>
-          </div>
+            {duelActive ? (
+              <>
+                <span className="text-base sm:text-lg font-black text-white tabular-nums">
+                  T{session.turn.number}
+                </span>
+                <span className="text-[11px] font-bold text-amber-300 text-center px-1 leading-none mt-0.5">
+                  {session.turn.activePlayer === 0 ? 'J1' : 'J2'}
+                </span>
+              </>
+            ) : (
+              <>
+                <SwordsIcon className="w-6 h-6 text-amber-300" />
+                <span className="text-[10px] font-black tracking-wider uppercase text-amber-200 mt-0.5">
+                  Iniciar
+                </span>
+              </>
+            )}
+          </button>
 
           <div
+            id="duel-phase-status"
             className={`flex flex-col px-2.5 py-1 rounded-lg bg-zinc-950/95 border border-zinc-800/80 ${
               isLandscapeLayout ? 'items-center' : 'items-start min-w-0'
             }`}
@@ -105,6 +128,7 @@ export function DuelPhaseBar({
 
         {/* Single Cyclic Phase Button (Mobile 44px touch target) */}
         <button
+          id="duel-next-phase-btn"
           type="button"
           disabled={!duelActive}
           onClick={onAdvancePhase}
@@ -126,7 +150,6 @@ export function DuelDock({
   commitAudio,
   duelActive,
   dockIconRotation,
-  onStartOrFinishDuel,
   onCoin,
   onDice,
   onUndo,
@@ -138,40 +161,20 @@ export function DuelDock({
   commitAudio: (next: DuelAudioSettings) => void;
   duelActive: boolean;
   dockIconRotation: 0 | 90 | 180 | 270;
-  onStartOrFinishDuel: () => unknown;
   onCoin: () => unknown;
   onDice: () => unknown;
   onUndo: () => unknown;
   onReset: () => unknown;
   onOpenTools: () => unknown;
 }) {
-  const iconRotStyle = dockIconRotation
-    ? { transform: `rotate(${dockIconRotation}deg)` }
-    : undefined;
-
   return (
-    <footer className="shrink-0 z-20 px-2 py-1.5">
-      <div className="cyber-dock max-w-3xl mx-auto rounded-2xl px-2 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
-        {/* Iniciar Duelo -> Finalizar duelo (icon-only) */}
-        <button
-          type="button"
-          onClick={onStartOrFinishDuel}
-          aria-label={duelActive ? 'Finalizar duelo' : 'Iniciar duelo'}
-          title={duelActive ? 'Finalizar duelo' : 'Iniciar duelo'}
-          className={`min-w-[44px] min-h-[44px] rounded-full border flex items-center justify-center shrink-0 active:scale-95 transition ${
-            duelActive
-              ? 'bg-rose-500/20 border-rose-400/50 hover:border-rose-300 text-rose-300'
-              : 'bg-amber-500/20 border-amber-400/50 hover:border-amber-300 text-amber-300'
-          }`}
-        >
-          <span style={iconRotStyle} className="inline-flex transition-transform duration-300">
-            <SwordsIcon className="w-5 h-5" />
-          </span>
-        </button>
+    <footer id="duel-dock" className="shrink-0 z-20 px-2 py-1.5 flex justify-center">
+      <div className="cyber-dock inline-flex items-center gap-1.5 rounded-2xl px-2 py-1.5 overflow-x-auto no-scrollbar max-w-full">
 
         {/* Lanzar moneda & Lanzar dado */}
         <div className="flex items-center gap-1.5 shrink-0">
           <IconRingButton
+            id="duel-coin-btn"
             onClick={() => onCoin()}
             label="Lanzar moneda"
             iconColorClass="text-amber-300"
@@ -180,6 +183,7 @@ export function DuelDock({
             <CoinIcon className="w-4 h-4" />
           </IconRingButton>
           <IconRingButton
+            id="duel-dice-btn"
             onClick={() => onDice()}
             label="Lanzar dado"
             rotationDeg={dockIconRotation}
@@ -191,6 +195,7 @@ export function DuelDock({
         {/* Undo & Reset */}
         <div className="flex items-center gap-1.5 shrink-0">
           <IconRingButton
+            id="duel-undo-btn"
             onClick={() => onUndo()}
             label="Deshacer"
             disabled={!duelActive || session.history.length === 0}
@@ -199,6 +204,7 @@ export function DuelDock({
             <UndoIcon className="w-4 h-4" />
           </IconRingButton>
           <IconRingButton
+            id="duel-reset-btn"
             onClick={() => onReset()}
             label="Reiniciar LP"
             disabled={!duelActive}
@@ -212,6 +218,7 @@ export function DuelDock({
         {/* Mute + Opciones de Duelo */}
         <div className="flex items-center gap-1.5 shrink-0">
           <IconRingButton
+            id="duel-mute-btn"
             onClick={() => commitAudio({ ...audio, muted: !audio.muted })}
             label={audio.muted ? 'Activar sonido' : 'Silenciar'}
             iconColorClass={audio.muted ? 'text-rose-400' : 'text-emerald-300'}
@@ -220,6 +227,7 @@ export function DuelDock({
             {audio.muted ? <SoundOffIcon className="w-4 h-4" /> : <SoundOnIcon className="w-4 h-4" />}
           </IconRingButton>
           <IconRingButton
+            id="duel-options-btn"
             onClick={() => onOpenTools()}
             label="Opciones de duelo"
             iconColorClass="text-amber-300"
