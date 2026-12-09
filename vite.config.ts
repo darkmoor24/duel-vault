@@ -50,7 +50,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,ico}'],
-        globIgnores: ['ml/**'],
+        // 'ocr/**': restos locales del experimento Tesseract (public/ocr/ es
+        // gitignored y `git pull` no lo borra). Si la carpeta sigue en
+        // local, sus .wasm.js de 3.94 MB superan el limite de precache
+        // de Workbox (2 MiB) y rompen el build. Nada del codigo la usa ya.
+        globIgnores: ['ml/**', 'ocr/**'],
         clientsClaim: true,
         navigateFallback: 'index.html',
         runtimeCaching: [
