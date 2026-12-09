@@ -24,6 +24,6 @@ Thumbs.db
 
 # Local graphify index
 graphify-out/
-ml/
+ml/dataset/cropped/
 scripts/
 specs.md
