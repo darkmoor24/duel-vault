@@ -9,10 +9,18 @@ tampoco lo estaran estos archivos generados (son grandes y se regeneran).
 Entradas (locales, flujo existente del usuario):
   --images-dir  Directorio con las imagenes ya recortadas
                 (image_url_cropped): <image_id>.jpg/.png/.jpeg
-  --cardinfo    Volcado JSON local de YGOPRODeck cardinfo.php con forma
-                {"data": [{"id": <card_id>, "name": ..., "card_images":
-                [{"id": <image_id>, "image_url_cropped": ...}]}]}
-                Solo se usa para mapear image_id -> (card_id, name).
+  --cardinfo    Volcado JSON local con el mapeo image_id -> (card_id, name).
+                Acepta TRES formas (se detecta por el contenido, no por el
+                nombre del archivo):
+                1. Volcado de la API: {"data": [{"id": <card_id>, "name": ...,
+                   "card_images": [{"id": <image_id>, ...}]}]}
+                2. Lista de cartas de la API: [{"id": ..., "name": ...,
+                   "card_images": [...]}]  (sin la envoltura "data")
+                3. Catalogo de 01_download_dataset.py
+                   (ml/dataset/catalog.json): [{"image_id": ..., "card_id": ...,
+                   "name": ...}]  (sin "card_images")
+                La forma 3 es la recomendada si ya la tienes: es el mapeo
+                exacto que uso tu descarga de imagenes.
 
 Salidas (mismo orden en ambos archivos):
   --out-bin     Binario plano de uint64 little-endian (BigUint64Array en TS)
@@ -105,33 +113,54 @@ def main() -> int:
 
     with cardinfo_path.open(encoding="utf-8") as fh:
         cardinfo = json.load(fh)
-    cards = cardinfo.get("data", cardinfo if isinstance(cardinfo, list) else [])
+
+    # Normalizar a una lista de (image_id, card_id, name). OJO: no se puede
+    # escribir cardinfo.get("data", ...) aqui, porque si cardinfo es una
+    # lista (formas 2 y 3) la lista no tiene .get y Python falla ANTES de
+    # evaluar el valor por defecto. Primero se pregunta el tipo y despues
+    # se lee el contenido.
+    triples: list[tuple[int, int, str]] = []
+    if isinstance(cardinfo, list):
+        for item in cardinfo:
+            if not isinstance(item, dict):
+                continue
+            if "image_id" in item:
+                # Forma 3: catalogo de 01_download_dataset.py
+                triples.append(
+                    (int(item["image_id"]), int(item["card_id"]), str(item.get("name", "")))
+                )
+            else:
+                # Forma 2: lista de cartas de la API
+                for img in item.get("card_images", []) or []:
+                    if img.get("id") is not None:
+                        triples.append((int(img["id"]), int(item["id"]), str(item.get("name", ""))))
+    elif isinstance(cardinfo, dict):
+        # Forma 1: volcado de la API {"data": [...]}
+        for card in cardinfo.get("data", []) or []:
+            for img in card.get("card_images", []) or []:
+                if img.get("id") is not None:
+                    triples.append((int(img["id"]), int(card["id"]), str(card.get("name", ""))))
+    else:
+        print(f"Formato no reconocido en {cardinfo_path}: se esperaba un objeto o una lista.", file=sys.stderr)
+        return 1
 
     entries = []
     hashes = []
     missing = 0
-    for card in cards:
-        card_id = card.get("id")
-        name = card.get("name", "")
-        for img in card.get("card_images", []) or []:
-            image_id = img.get("id")
-            if image_id is None:
-                continue
-            local = find_local_image(images_dir, int(image_id))
-            if local is None:
-                # Sin image_url_cropped (o sin archivo local): se salta.
-                missing += 1
-                continue
-            try:
-                h = dhash_64(local)
-            except Exception as exc:  # imagen corrupta: saltar, no abortar
-                print(f"Aviso: no se pudo hashear {local}: {exc}", file=sys.stderr)
-                missing += 1
-                continue
-            hashes.append(h)
-            entries.append({"image_id": int(image_id), "card_id": int(card_id), "name": name})
-            if args.limit and len(entries) >= args.limit:
-                break
+    for image_id, card_id, name in triples:
+        local = find_local_image(images_dir, image_id)
+        if local is None:
+            # Sin image_url_cropped (o sin archivo local): se salta.
+            missing += 1
+            continue
+        try:
+            h = dhash_64(local)
+        except Exception as exc:  # imagen corrupta: saltar, no abortar
+            print(f"Aviso: no se pudo hashear {local}: {exc}", file=sys.stderr)
+            missing += 1
+            continue
+        hashes.append(h)
+        entries.append({"image_id": image_id, "card_id": card_id, "name": name})
         if args.limit and len(entries) >= args.limit:
             break
 
