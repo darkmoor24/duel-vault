@@ -243,6 +243,7 @@ export function findTopKHashes(
       imageId: entry.imageId,
       cardId: entry.cardId,
       name: entry.name,
+      nameEs: entry.nameEs ?? null,
       hamming: dist,
       score: Math.max(0, 1 - dist / 64),
     });
@@ -329,12 +330,16 @@ export function ctcGreedyDecode(
 export interface FuzzyTitleMatch {
   cardId: string;
   name: string;
+  /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
+  nameEs?: string | null;
   score: number;
 }
 
 export interface FuzzyTitleEntry {
   cardId: string;
   name: string;
+  /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
+  nameEs?: string | null;
   /** Nombre normalizado en inglés (name_en). */
   normalizedEn: string;
   /** Nombre normalizado en español (name_es), si existe. */
@@ -362,7 +367,7 @@ export function matchTitleFuzzy(
     );
     best = Math.max(best, lev);
     if (best >= 0.3) {
-      scored.push({ cardId: entry.cardId, name: entry.name, score: Number(best.toFixed(4)) });
+      scored.push({ cardId: entry.cardId, name: entry.name, nameEs: entry.nameEs ?? null, score: Number(best.toFixed(4)) });
     }
   }
   scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -390,6 +395,8 @@ export function fuseHashAndOcr(
 export interface VoteCandidate {
   cardId: number;
   name: string;
+  /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
+  nameEs?: string | null;
 }
 
 /** Votación sobre los últimos 5 frames válidos: gana con >= 3 votos. */
@@ -447,7 +454,12 @@ export async function loadHashGallery(base = '/ml/'): Promise<HashGallery | null
     ]);
     if (!binRes.ok || !idxRes.ok) return null;
     const buf = await binRes.arrayBuffer();
-    const raw = (await idxRes.json()) as { image_id: number; card_id: number; name: string }[];
+    const raw = (await idxRes.json()) as {
+      image_id: number;
+      card_id: number;
+      name: string;
+      name_es?: string | null;
+    }[];
     const hashes = new BigUint64Array(buf);
     return {
       hashes,
@@ -455,6 +467,8 @@ export async function loadHashGallery(base = '/ml/'): Promise<HashGallery | null
         imageId: e.image_id,
         cardId: e.card_id,
         name: e.name,
+        // Índices viejos (antes del catálogo unificado) no traen name_es.
+        nameEs: e.name_es ?? null,
         hash: hashes[i] ?? 0n,
       })),
     };

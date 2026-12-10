@@ -113,6 +113,19 @@ describe('Etapa 1: dHash 64 bits + Hamming', () => {
     expect(isHashConfident([{ ...top[0]!, hamming: 2 }, { ...top[1]!, hamming: 20 }])).toBe(true);
     expect(isHashConfident([{ ...top[0]!, hamming: 9 }, { ...top[1]!, hamming: 40 }])).toBe(false);
   });
+
+  it('findTopKHashes propaga nameEs (ES oficial) y null cuando el índice no lo trae', () => {
+    const gallery: HashGallery = {
+      hashes: new BigUint64Array([0b0000n, 0b0001n]),
+      entries: [
+        { imageId: 1, cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro', hash: 0n },
+        { imageId: 2, cardId: 2, name: 'Blue-Eyes White Dragon', hash: 0n },
+      ],
+    };
+    const top = findTopKHashes(0b0000n, gallery.hashes, gallery.entries, 2);
+    expect(top[0]?.nameEs).toBe('Mago Oscuro');
+    expect(top[1]?.nameEs).toBeNull();
+  });
 });
 
 describe('Etapa 2: preproceso del título (BGR, 48px, [-1,1], NCHW) + CTC', () => {
@@ -162,9 +175,25 @@ describe('Etapa 2: fuzzy bilingüe (trigramas + Levenshtein)', () => {
     ];
     const hits = matchTitleFuzzy('dark magican', entries, 3);
     expect(hits[0]?.cardId).toBe('1');
+    expect(hits[0]?.nameEs).toBeNull(); // la entrada no trae nameEs
     const es = matchTitleFuzzy('mago oscuro', entries, 3);
     expect(es[0]?.cardId).toBe('1');
     expect(matchTitleFuzzy('', entries)).toEqual([]);
+  });
+
+  it('matchTitleFuzzy devuelve nameEs de la carta casada (ES oficial del índice)', () => {
+    const entries = [
+      { cardId: '1', name: 'Dark Magician', nameEs: 'Mago Oscuro', normalizedEn: normalizeText('Dark Magician'), normalizedEs: normalizeText('Mago Oscuro') },
+      { cardId: '2', name: 'Blue-Eyes White Dragon', normalizedEn: normalizeText('Blue-Eyes White Dragon') },
+    ];
+    const hits = matchTitleFuzzy('mago oscuro', entries, 3);
+    expect(hits[0]?.cardId).toBe('1');
+    expect(hits[0]?.name).toBe('Dark Magician');
+    expect(hits[0]?.nameEs).toBe('Mago Oscuro');
+    const en = matchTitleFuzzy('dark magician', entries, 3);
+    expect(en[0]?.nameEs).toBe('Mago Oscuro');
+    const noEs = matchTitleFuzzy('blue-eyes white dragon', entries, 3);
+    expect(noEs[0]?.nameEs).toBeNull();
   });
 });
 

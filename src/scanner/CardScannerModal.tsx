@@ -39,6 +39,7 @@ import {
   type HashGallery,
 } from './pipeline';
 import type { HashMatch, RgbImage } from './types';
+import { displayCardName } from './types';
 import { TitleOcrClient } from './titleOcrClient';
 
 export interface ScannerDeckContext {
@@ -129,6 +130,12 @@ export function CardScannerModal({
   const voterRef = useRef<MultiFrameVoter>(new MultiFrameVoter());
   const busyRef = useRef(false);
   const pausedRef = useRef(false); // true tras Capturar: el bucle en vivo no procesa frames
+  // Candidato confirmado por el escáner: el canónico EN (para guardar y
+  // matchear) y el visible (ES oficial si existe). El campo Nombre muestra
+  // el visible, pero al guardar una carta nueva el `name` es el canónico
+  // y el ES se guarda como alias (ver handleSave).
+  const confirmedCanonicalRef = useRef('');
+  const confirmedDisplayRef = useRef('');
   const lastOcrAtRef = useRef(0);
   const confirmedRef = useRef(false);
   const cameraOnRef = useRef(false);
@@ -314,28 +321,38 @@ export function CardScannerModal({
     };
   }, [selectedMatch]);
 
-  const linkCollectionMatch = async (name: string) => {
+  const linkCollectionMatch = async (name: string, displayName: string = name) => {
     const hits = await searchCardsFuzzy(name, 4);
     setMatches(hits);
     if (hits[0] && hits[0].score >= 0.78) {
       setSelectedMatch(hits[0]);
       // Nombre visible: el primer alias guardado si lo hay (suele ser el
-      // nombre en español que el usuario usa), si no el canónico en inglés.
+      // nombre en español que el usuario usa), si no el visible del escáner
+      // (ES oficial de Yugipedia si existe, si no el canónico en inglés).
       // El inglés se conserva como clave canónica: es lo que devuelve
       // YGOPRODeck, lo que va impreso en la mayoría de las cartas y lo
       // único que existe para las 14k; los alias ES son opcionales y
       // varios por carta porque la traducción varía.
-      setCardName(hits[0].aliases[0] ?? hits[0].name);
+      setCardName(hits[0].aliases[0] ?? displayName);
     }
   };
 
-  const confirmCandidate = async (name: string, how: string) => {
+  /** Candidato identificado por el escáner: `name` es el canónico EN
+   *  (para vincular con la colección y guardar) y `nameEs` el ES oficial
+   *  del índice, si existe. Lo visible es el ES; lo guardado, el EN. */
+  const confirmCandidate = async (
+    candidate: { cardId: number; name: string; nameEs?: string | null },
+    how: string,
+  ) => {
     if (confirmedRef.current) return;
     confirmedRef.current = true;
-    setCardName(name);
-    setScan((s) => ({ ...s, info: `Confirmado por ${how}: "${name}"` }));
+    const display = displayCardName(candidate.name, candidate.nameEs);
+    confirmedCanonicalRef.current = candidate.name;
+    confirmedDisplayRef.current = display;
+    setCardName(display);
+    setScan((s) => ({ ...s, info: `Confirmado por ${how}: "${display}"` }));
     await captureThumbFromVideo();
-    await linkCollectionMatch(name);
+    await linkCollectionMatch(candidate.name, display);
   };
 
   const captureThumbFromVideo = async () => {
@@ -416,15 +433,15 @@ export function CardScannerModal({
 
     if (gallery && isHashConfident(hashTop)) {
       const top = hashTop[0]!;
-      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info: `Hash: "${top.name}" (${top.hamming})` }));
+      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info: `Hash: "${displayCardName(top.name, top.nameEs)}" (${top.hamming})` }));
       drawDebug();
       if (capture) {
-        await confirmCandidate(top.name, 'captura: hash de arte');
+        await confirmCandidate(top, 'captura: hash de arte');
       } else {
-        voterRef.current.push({ cardId: top.cardId, name: top.name });
+        voterRef.current.push({ cardId: top.cardId, name: top.name, nameEs: top.nameEs ?? null });
         const winner = voterRef.current.winner();
         if (winner) {
-          await confirmCandidate(winner.name, 'hash de arte');
+          await confirmCandidate(winner, 'hash de arte');
         }
       }
       return;
@@ -448,28 +465,31 @@ export function CardScannerModal({
           const fuzzyEntries = gallery.entries.map((e) => ({
             cardId: String(e.cardId),
             name: e.name,
+            nameEs: e.nameEs ?? null,
             normalizedEn: normalizeText(e.name),
+            normalizedEs: e.nameEs ? normalizeText(e.nameEs) : undefined,
           }));
           const fuzzy = matchTitleFuzzy(rawOcr, fuzzyEntries, 3);
           const best = fuzzy[0];
           if (best && best.score >= 0.6) {
             const ocrCardId = Number(best.cardId);
             const fused = fuseHashAndOcr(hashTop, ocrCardId);
+            const bestDisplay = displayCardName(best.name, best.nameEs);
             info = fused
-              ? `Hash + OCR coinciden: "${best.name}"`
-              : `OCR: "${rawOcr}" -> "${best.name}"`;
+              ? `Hash + OCR coinciden: "${bestDisplay}"`
+              : `OCR: "${rawOcr}" -> "${bestDisplay}"`;
             setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info }));
             drawDebug();
             if (capture) {
               if (fused) {
-                await confirmCandidate(best.name, 'captura: OCR + hash');
+                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs }, 'captura: OCR + hash');
               }
               // Sin fusión no se auto-confirma: el usuario elige 1 toque del Top 3.
             } else {
-              voterRef.current.push({ cardId: ocrCardId, name: best.name });
+              voterRef.current.push({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs ?? null });
               const winner = voterRef.current.winner();
               if (winner) {
-                await confirmCandidate(winner.name, 'OCR + hash');
+                await confirmCandidate(winner, 'OCR + hash');
               }
             }
             return;
@@ -566,6 +586,8 @@ export function CardScannerModal({
   const resumeLive = () => {
     pausedRef.current = false;
     confirmedRef.current = false;
+    confirmedCanonicalRef.current = '';
+    confirmedDisplayRef.current = '';
     voterRef.current.reset();
     setScan(EMPTY_SCAN);
     setCaptured(false);
@@ -672,8 +694,19 @@ export function CardScannerModal({
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
+        // Carta nueva identificada por el escáner: el campo muestra el ES
+        // oficial, pero el `name` guardado es el canónico EN; el ES se
+        // guarda como alias para que futuros escaneos la vinculen por él.
+        // Si el usuario editó el campo a mano, su texto manda como nombre.
+        const display = confirmedDisplayRef.current;
+        const canonical = confirmedCanonicalRef.current;
+        const edited = display !== '' && cardName.trim() !== display;
+        const finalName = !edited && canonical ? canonical : cardName.trim();
+        if (display && display !== finalName && !aliases.includes(display)) {
+          aliases.push(display);
+        }
         const created = await upsertCard({
-          name: cardName,
+          name: finalName,
           aliases,
           defaultZone,
           mediaBlob: thumbBlob ?? undefined,
@@ -696,9 +729,9 @@ export function CardScannerModal({
           matchedText: err.existingCard.name,
           aliases: err.existingCard.aliases,
         });
-        setCardName(err.existingCard.aliases[0] ?? err.existingCard.name);
+        setCardName(err.existingCard.aliases[0] || confirmedDisplayRef.current || err.existingCard.name);
         setErrorMsg(
-          `Esta carta ya existe en tu colección como "${err.existingCard.aliases[0] ?? err.existingCard.name}". Revisa las opciones abajo para usarla o añadir copias.`,
+          `Esta carta ya existe en tu colección como "${err.existingCard.aliases[0] || confirmedDisplayRef.current || err.existingCard.name}". Revisa las opciones abajo para usarla o añadir copias.`,
         );
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar.');
@@ -877,12 +910,17 @@ export function CardScannerModal({
                 key={`${m.imageId}-${m.cardId}`}
                 type="button"
                 onClick={() => {
-                  setCardName(m.name);
-                  void linkCollectionMatch(m.name);
+                  // Lo visible es el ES oficial si existe; el vínculo con la
+                  // colección y el guardado usan el canónico EN (ver handleSave).
+                  const display = displayCardName(m.name, m.nameEs);
+                  confirmedCanonicalRef.current = m.name;
+                  confirmedDisplayRef.current = display;
+                  setCardName(display);
+                  void linkCollectionMatch(m.name, display);
                 }}
                 className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
               >
-                {m.name} (Hamming {m.hamming})
+                {displayCardName(m.name, m.nameEs)} (Hamming {m.hamming})
               </button>
             ))}
           </div>
@@ -931,7 +969,7 @@ export function CardScannerModal({
             <p>Varianza Laplaciano: {scan.laplacian.toFixed(1)} (mín. 25) · Glare: {scan.glarePct.toFixed(1)}% (máx. 5%) · Válido: {scan.valid ? 'sí' : 'no'}</p>
             <p>
               Top 3 pHash:{' '}
-              {scan.hashTop.map((m) => `${m.name} (${m.hamming})`).join(' · ') || 'sin galería'}
+              {scan.hashTop.map((m) => `${displayCardName(m.name, m.nameEs)} (${m.hamming})`).join(' · ') || 'sin galería'}
             </p>
             <p>Texto crudo OCR: {scan.rawOcr || '(vacío)'}</p>
           </div>

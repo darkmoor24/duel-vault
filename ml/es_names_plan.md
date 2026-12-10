@@ -64,17 +64,22 @@ sección 0 del wikitext, donde va el infobox), 0,3 s entre llamadas,
 `maxlag=5` y reintentos. El caché (`es_names_cache.json`) guarda lo
 avanzado: si se interrumpe, re-correr reanuda donde quedó.
 
-## Paso siguiente (app, aún no implementado)
+## Paso siguiente (app, implementado 2026-12-10)
 
-Cuando el índice tenga `name_es`, la app debe leerlo:
+El índice con `name_es` ya se lee y se muestra:
 
-1. `src/scanner/types.ts`: `ArtHashEntry` gana `nameEs: string | null`.
+1. `src/scanner/types.ts`: `ArtHashEntry` y `HashMatch` ganan `nameEs`
+   (opcional: los índices viejos no lo traen) y el helper
+   `displayCardName(name, nameEs)` = `nameEs ?? name`.
 2. `src/scanner/pipeline.ts`: `loadHashGallery()` pasa `name_es` a las
-   entradas; el fuzzy del título puede usarlo como `normalizedEs`
-   (así un título OCR en español también casa).
-3. `src/scanner/CardScannerModal.tsx`: Top 3 y confirmación muestran
-   `nameEs ?? name`. Prioridad de lo que se ve: **alias del usuario >
-   `name_es` de Yugipedia > inglés**. El inglés sigue siendo la clave
-   canónica para guardar y matchear.
+   entradas; `findTopKHashes` y `matchTitleFuzzy` propagan `nameEs`;
+   las entradas fuzzy llevan `normalizedEs` del `nameEs`, así un título
+   OCR en español también casa.
+3. `src/scanner/CardScannerModal.tsx`: Top 3, info y confirmación
+   muestran `nameEs ?? name`. Prioridad de lo que se ve: **alias del
+   usuario > `name_es` de Yugipedia > inglés**. El inglés sigue siendo
+   la clave canónica para vincular con la colección y guardar: al guardar
+   una carta nueva, el `name` es el canónico EN y el ES visible se añade
+   como alias (si el usuario editó el campo a mano, su texto manda).
 4. Verificar con una carta física con nombre ES (ej. Dogoran) y con una
    sin `name_es` (debe seguir mostrando inglés sin romperse).
