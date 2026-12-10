@@ -636,10 +636,13 @@ export function CardScannerModal({
 
         {/* Cámara en vivo + marco guía 59:86. El aspect-video va en el
             contenedor (no en el <video>): así la caja queda reservada
-            antes de que llegue el stream y no cambia de tamaño al
-            encender/apagar la cámara ni al aparecer las filas de
-            resultados debajo. */}
-        <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-zinc-800">
+            antes de que llegue el stream. El shrink-0 es obligatorio: el
+            drawer es flex-col con max-h y, sin él, al aparecer el Top 3
+            o el panel debug el flex encoge este contenedor y el marco
+            cambia de tamaño. Con shrink-0 su tamaño depende solo del
+            ancho del modal (fijo) y del aspect-ratio, nunca del contenido
+            de abajo; el resto hace scroll. */}
+        <div className="relative w-full aspect-video shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
           <video
             ref={videoRef}
             autoPlay
