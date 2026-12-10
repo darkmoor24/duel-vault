@@ -11,8 +11,14 @@ import type { ArtHashEntry, HashMatch, RgbImage, TitleTensor } from './types';
 export const FRAME_ASPECT_W = 59;
 export const FRAME_ASPECT_H = 86;
 
-/** ROI del título sobre el marco: top 6.2%, height 7.2%, left 9.0%, width 72.0%. */
-export const TITLE_ROI = { top: 0.062, height: 0.072, left: 0.09, width: 0.72 } as const;
+/** ROI del título sobre el marco: top 6.2%, height 7.2%, left 6.5%, width 87.5%.
+ * El ROI original del spec (left 9.0%, width 72.0%) cortaba la primera y la
+ * última letra en nombres largos y dejaba muy pocos pasos CTC (T=W/8): con la
+ * foto real de Thunder King el OCR leía "HrinG HE LilGSRe" (fuzzy 0.39, sin
+ * coincidencia). Verificado contra el modelo real con la imagen oficial de la
+ * carta: este ROI lee "Thunder kinG he LiHtninGStriKe Aju" (fuzzy 0.89) y
+ * "DARK MAGICIAN" exacto. Top/height sin cambios: un ROI más alto empeora. */
+export const TITLE_ROI = { top: 0.062, height: 0.072, left: 0.065, width: 0.875 } as const;
 /** ROI del arte sobre el marco: top 21.8%, height 44.6%, left 13.8%, width 72.4%.
  *  Debe coincidir con image_url_cropped de YGOPRODeck, sin el borde del arte. */
 export const ART_ROI = { top: 0.218, height: 0.446, left: 0.138, width: 0.724 } as const;

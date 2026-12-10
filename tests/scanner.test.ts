@@ -60,8 +60,8 @@ describe('Etapa 0: quality gates', () => {
     expect(evaluateQuality(uniform(255)).valid).toBe(false); // glare
   });
 
-  it('ROIs exactos del specs y mapeo object-cover', () => {
-    expect(TITLE_ROI).toEqual({ top: 0.062, height: 0.072, left: 0.09, width: 0.72 });
+  it('ROIs del título (corregido, ver pipeline.ts) y de arte, y mapeo object-cover', () => {
+    expect(TITLE_ROI).toEqual({ top: 0.062, height: 0.072, left: 0.065, width: 0.875 });
     expect(ART_ROI).toEqual({ top: 0.218, height: 0.446, left: 0.138, width: 0.724 });
     const frame = { x: 100, y: 50, width: 590, height: 860 };
     const art = roiToPixels(frame, ART_ROI);
