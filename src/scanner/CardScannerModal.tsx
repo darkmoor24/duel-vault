@@ -145,6 +145,17 @@ export function CardScannerModal({
   };
 
   const startStream = async () => {
+    // navigator.mediaDevices solo existe en contexto seguro (HTTPS o
+    // localhost). Si la app se abre por http://192.168... desde el celular,
+    // mediaDevices es undefined y getUserMedia rompe con TypeError antes de
+    // siquiera pedir el permiso. Detectarlo aquí para mostrar el motivo real
+    // en vez del mensaje genérico de permiso.
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg(
+        'La cámara necesita una conexión segura (HTTPS). Si la abres desde el celular por la IP local (http://192.168...), el navegador bloquea la cámara. Prueba en localhost en la PC, o sirve la app por HTTPS.',
+      );
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
