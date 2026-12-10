@@ -413,16 +413,16 @@ export class MultiFrameVoter {
   }
 
   winner(): (VoteCandidate & { votes: number }) | null {
-    const counts = new Map<number, { name: string; votes: number }>();
+    const counts = new Map<number, { name: string; nameEs?: string | null; votes: number }>();
     for (const c of this.window) {
-      const cur = counts.get(c.cardId) ?? { name: c.name, votes: 0 };
+      const cur = counts.get(c.cardId) ?? { name: c.name, nameEs: c.nameEs ?? null, votes: 0 };
       cur.votes++;
       counts.set(c.cardId, cur);
     }
     let best: (VoteCandidate & { votes: number }) | null = null;
     for (const [cardId, v] of counts) {
       if (!best || v.votes > best.votes) {
-        best = { cardId, name: v.name, votes: v.votes };
+        best = { cardId, name: v.name, nameEs: v.nameEs ?? null, votes: v.votes };
       }
     }
     return best && best.votes >= 3 ? best : null;

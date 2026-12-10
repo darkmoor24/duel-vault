@@ -91,6 +91,7 @@ export function CardScannerModal({
   const [ocrError, setOcrError] = useState('');
 
   const [cardName, setCardName] = useState('');
+  const [codeInput, setCodeInput] = useState('');
   const [aliasInput, setAliasInput] = useState('');
   const [defaultZone, setDefaultZone] = useState<DefaultCardZone>(
     deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN',
@@ -187,6 +188,68 @@ export function CardScannerModal({
     frameDragRef.current = null;
   };
 
+  // Redimensionado del marco por las esquinas (como un recorte): la esquina
+  // opuesta queda fija, el aspect 59:86 no cambia y el marco no sale del
+  // preview. El deslizador "Marco" sigue existiendo para ajuste fino.
+  const frameResizeRef = useRef<{
+    corner: 'tl' | 'tr' | 'bl' | 'br';
+    oppositeX: number;
+    oppositeY: number;
+    previewW: number;
+    previewH: number;
+  } | null>(null);
+
+  const onFrameResizePointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    corner: 'tl' | 'tr' | 'bl' | 'br',
+  ) => {
+    e.stopPropagation();
+    const preview = previewRef.current;
+    const overlay = overlayRef.current;
+    if (!preview || !overlay) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = preview.getBoundingClientRect();
+    const r = overlay.getBoundingClientRect();
+    const oppositeX = corner === 'tl' || corner === 'bl' ? r.right - p.left : r.left - p.left;
+    const oppositeY = corner === 'tl' || corner === 'tr' ? r.bottom - p.top : r.top - p.top;
+    frameResizeRef.current = { corner, oppositeX, oppositeY, previewW: p.width, previewH: p.height };
+  };
+
+  const onFrameResizePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = frameResizeRef.current;
+    if (!d) return;
+    const preview = previewRef.current;
+    if (!preview) return;
+    const p = preview.getBoundingClientRect();
+    const px = e.clientX - p.left;
+    const py = e.clientY - p.top;
+    const isTop = d.corner === 'tl' || d.corner === 'tr';
+    const isLeft = d.corner === 'tl' || d.corner === 'bl';
+    // La esquina arrastrada sigue al puntero; la opuesta queda fija. El
+    // tamaño sale del eje que más limita (el aspect es fijo, así que un
+    // jalón horizontal también redimensiona).
+    const hFromY = isTop ? d.oppositeY - py : py - d.oppositeY;
+    const wFromX = isLeft ? d.oppositeX - px : px - d.oppositeX;
+    const hFromX = (wFromX * 86) / 59;
+    let newH = Math.min(hFromY, hFromX);
+    // El ancho también limita (la esquina no sale del preview).
+    const xBudget = isLeft ? d.oppositeX : d.previewW - d.oppositeX;
+    const yBudget = isTop ? d.oppositeY : d.previewH - d.oppositeY;
+    const maxH = Math.min(d.previewH, yBudget, (xBudget * 86) / 59);
+    newH = Math.min(maxH, Math.max(d.previewH * 0.3, newH));
+    if (!Number.isFinite(newH) || newH <= 0) return;
+    const newW = (newH * 59) / 86;
+    const cx = d.oppositeX + (isLeft ? -newW / 2 : newW / 2);
+    const cy = d.oppositeY + (isTop ? -newH / 2 : newH / 2);
+    const scale = newH / d.previewH;
+    setFrameScale(scale);
+    setFramePos(clampFramePos(cx - d.previewW / 2, cy - d.previewH / 2, scale));
+  };
+
+  const onFrameResizePointerUp = () => {
+    frameResizeRef.current = null;
+  };
+
   const startStream = async () => {
     // navigator.mediaDevices solo existe en contexto seguro (HTTPS o
     // localhost). Si la app se abre por http://192.168... desde el celular,
@@ -242,6 +305,7 @@ export function CardScannerModal({
     setOcrError('');
     setScan(EMPTY_SCAN);
     setCardName('');
+    setCodeInput('');
     setAliasInput('');
     setDefaultZone(deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN');
     setQuantity(1);
@@ -337,6 +401,18 @@ export function CardScannerModal({
     }
   };
 
+  /** Congela la vista previa en el frame confirmado: pausa el vídeo y
+   *  detiene el bucle en vivo para que no se vuelva a lanzar el
+   *  reconocimiento tras una confirmación. "Volver a capturar" / "Seguir
+   *  escaneando" reanudan (resumeLive). Sin cámara (prueba de sanidad
+   *  por archivo) no hay nada que congelar. */
+  const freezePreview = () => {
+    if (!cameraOnRef.current) return;
+    pausedRef.current = true;
+    videoRef.current?.pause();
+    setCaptured(true);
+  };
+
   /** Candidato identificado por el escáner: `name` es el canónico EN
    *  (para vincular con la colección y guardar) y `nameEs` el ES oficial
    *  del índice, si existe. Lo visible es el ES; lo guardado, el EN. */
@@ -349,6 +425,7 @@ export function CardScannerModal({
     const display = displayCardName(candidate.name, candidate.nameEs);
     confirmedCanonicalRef.current = candidate.name;
     confirmedDisplayRef.current = display;
+    freezePreview();
     setCardName(display);
     setScan((s) => ({ ...s, info: `Confirmado por ${how}: "${display}"` }));
     await captureThumbFromVideo();
@@ -422,18 +499,26 @@ export function CardScannerModal({
     let rawOcr = '';
     let info = '';
 
+    // Puerta de calidad: un frame borroso no sirve ni para hash ni para
+    // OCR y se descarta. Pero un frame SOLO con reflejo (nítido, con
+    // glare) se sigue intentando: en cartas foil el brillo es inherente
+    // y el hash confiado o el acuerdo hash+OCR deciden si el frame vale;
+    // el aviso de inclinar la carta queda en `info`. Sin este paso, una
+    // UR foil nunca llegaba a votar porque el gate la rechazaba antes.
     if (!quality.valid) {
       if (quality.glare) {
         info = 'Inclina ligeramente la carta para evitar el reflejo';
       }
-      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: false, hashTop, rawOcr, info }));
-      drawDebug();
-      return;
+      if (!quality.sharp) {
+        setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: false, hashTop, rawOcr, info }));
+        drawDebug();
+        return;
+      }
     }
 
     if (gallery && isHashConfident(hashTop)) {
       const top = hashTop[0]!;
-      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info: `Hash: "${displayCardName(top.name, top.nameEs)}" (${top.hamming})` }));
+      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info: `Hash: "${displayCardName(top.name, top.nameEs)}" (${top.hamming})` }));
       drawDebug();
       if (capture) {
         await confirmCandidate(top, 'captura: hash de arte');
@@ -478,7 +563,7 @@ export function CardScannerModal({
             info = fused
               ? `Hash + OCR coinciden: "${bestDisplay}"`
               : `OCR: "${rawOcr}" -> "${bestDisplay}"`;
-            setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info }));
+            setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info }));
             drawDebug();
             if (capture) {
               if (fused) {
@@ -507,7 +592,7 @@ export function CardScannerModal({
         ocrRef.current = null;
       }
     }
-    setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info }));
+    setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info }));
     drawDebug();
   };
 
@@ -592,6 +677,52 @@ export function CardScannerModal({
     setScan(EMPTY_SCAN);
     setCaptured(false);
     void videoRef.current?.play().catch(() => {});
+  };
+
+  /** Usa el texto crudo del OCR como nombre cuando no hubo coincidencia
+   *  (ej. título en español sin `name_es` en el índice): el usuario lo
+   *  toma como punto de partida y lo edita si hace falta. También intenta
+   *  vincularlo con la colección (por nombre o alias). Congela la vista
+   *  como cualquier otra elección. */
+  const useOcrText = () => {
+    const text = scan.rawOcr.trim();
+    if (!text) return;
+    confirmedCanonicalRef.current = '';
+    confirmedDisplayRef.current = '';
+    freezePreview();
+    setCardName(text);
+    void linkCollectionMatch(text, text);
+  };
+
+  /** Búsqueda por código (passcode de 8 dígitos impreso abajo en la carta):
+   *  el `card_id` de la galería local ES ese código, así que la búsqueda es
+   *  directa y 100% offline. Rescate cuando el escáner no identifica. El
+   *  código de set (ej. BOSH-EN034) NO sirve aquí: no está en los datos
+   *  locales (el índice solo trae card_id, nombre y name_es). */
+  const searchByCode = () => {
+    const digits = codeInput.replace(/\D/g, '');
+    if (!digits) {
+      setErrorMsg('Escribe el código de 8 dígitos de la carta (el número impreso abajo en la carta).');
+      return;
+    }
+    const gallery = galleryRef.current;
+    if (!gallery) {
+      setErrorMsg('La galería local no está instalada (public/ml/art_hashes.bin); el código no se puede buscar sin ella.');
+      return;
+    }
+    const entry = gallery.entries.find((e) => e.cardId === Number(digits));
+    if (!entry) {
+      setErrorMsg(`No hay ninguna carta con el código ${digits} en la galería local. Revisa el número (son 8 dígitos).`);
+      return;
+    }
+    setErrorMsg('');
+    const display = displayCardName(entry.name, entry.nameEs);
+    confirmedCanonicalRef.current = entry.name;
+    confirmedDisplayRef.current = display;
+    freezePreview();
+    setCardName(display);
+    setScan((s) => ({ ...s, info: `Código ${digits}: "${display}"` }));
+    void linkCollectionMatch(entry.name, display);
   };
 
   // Bucle de cámara: ~300 ms, esperando al frame anterior.
@@ -801,7 +932,40 @@ export function CardScannerModal({
               height: `${frameScale * 100}%`,
               transform: `translate(calc(-50% + ${framePos.x}px), calc(-50% + ${framePos.y}px))`,
             }}
-          />
+          >
+            {/* Tiradores de esquina: jala una esquina para acomodar el marco
+                a la foto (la opuesta queda fija, el aspect 59:86 no cambia).
+                El cuerpo del marco se sigue arrastrando para moverlo. */}
+            {cameraOn &&
+              (['tl', 'tr', 'bl', 'br'] as const).map((corner) => (
+                <div
+                  key={corner}
+                  role="button"
+                  aria-label={`Redimensionar marco desde la esquina ${
+                    corner === 'tl'
+                      ? 'superior izquierda'
+                      : corner === 'tr'
+                        ? 'superior derecha'
+                        : corner === 'bl'
+                          ? 'inferior izquierda'
+                          : 'inferior derecha'
+                  }`}
+                  onPointerDown={(e) => onFrameResizePointerDown(e, corner)}
+                  onPointerMove={onFrameResizePointerMove}
+                  onPointerUp={onFrameResizePointerUp}
+                  onPointerCancel={onFrameResizePointerUp}
+                  className={`absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400 border-2 border-white shadow touch-none ${
+                    corner === 'tl'
+                      ? 'left-0 top-0 cursor-nwse-resize'
+                      : corner === 'tr'
+                        ? 'right-0 top-0 cursor-nesw-resize'
+                        : corner === 'bl'
+                          ? 'left-0 bottom-0 cursor-nesw-resize'
+                          : 'right-0 bottom-0 cursor-nwse-resize'
+                  }`}
+                />
+              ))}
+          </div>
           {!cameraOn && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/60">
               <button
@@ -912,9 +1076,12 @@ export function CardScannerModal({
                 onClick={() => {
                   // Lo visible es el ES oficial si existe; el vínculo con la
                   // colección y el guardado usan el canónico EN (ver handleSave).
+                  // Elegir una opción congela la vista (como una confirmación)
+                  // para que no se vuelva a lanzar el reconocimiento.
                   const display = displayCardName(m.name, m.nameEs);
                   confirmedCanonicalRef.current = m.name;
                   confirmedDisplayRef.current = display;
+                  freezePreview();
                   setCardName(display);
                   void linkCollectionMatch(m.name, display);
                 }}
@@ -925,6 +1092,43 @@ export function CardScannerModal({
             ))}
           </div>
         )}
+
+        {/* Texto OCR sin coincidencia: usarlo como nombre (punto de partida editable).
+            Cubre el caso en que el OCR lee bien el título pero el fuzzy no casa
+            (ej. título ES sin `name_es` en el índice): antes no había forma de
+            elegir esa opción. */}
+        {scan.rawOcr.trim() !== '' && !selectedMatch && !confirmedRef.current && (
+          <button
+            type="button"
+            onClick={() => void useOcrText()}
+            className="w-full py-2 px-3 rounded-xl border border-amber-500/50 bg-amber-950/40 text-amber-200 font-semibold text-left"
+          >
+            Usar texto OCR como nombre: “{scan.rawOcr.trim()}”
+          </button>
+        )}
+
+        {/* Rescate por código: el passcode de 8 dígitos impreso en la carta.
+            El `card_id` de la galería local ES ese código, así que la búsqueda
+            es directa y 100% offline; sirve cuando el escáner no identifica
+            (foil, título dañado, carta nueva en la galería). */}
+        <div className="flex gap-2">
+          <input
+            type="text"
+            inputMode="numeric"
+            value={codeInput}
+            onChange={(e) => setCodeInput(e.target.value)}
+            placeholder="Código de carta (8 dígitos)"
+            aria-label="Código de carta"
+            className="flex-1 rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-amber-500"
+          />
+          <button
+            type="button"
+            onClick={() => void searchByCode()}
+            className="px-3 py-2 rounded-xl bg-zinc-800 text-zinc-200 font-semibold"
+          >
+            Buscar
+          </button>
+        </div>
 
         {/* Prueba de sanidad por archivo */}
         <label className="py-2 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">

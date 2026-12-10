@@ -212,6 +212,31 @@ describe('Etapa 3: votación multi-frame', () => {
     expect(voter.size).toBe(0);
   });
 
+  it('MultiFrameVoter conserva nameEs del ganador (si no, el vivo mostraría inglés)', () => {
+    const voter = new MultiFrameVoter();
+    voter.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro' });
+    voter.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro' });
+    voter.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro' });
+    expect(voter.winner()?.cardId).toBe(1);
+    expect(voter.winner()?.name).toBe('Dark Magician');
+    expect(voter.winner()?.nameEs).toBe('Mago Oscuro');
+  });
+
+  it('matchTitleFuzzy casa "Guerrero Regenesis" (OCR sin tilde) con su nameEs', () => {
+    const entries = [
+      { cardId: '96540807', name: 'Regenesis Warrior', nameEs: 'Guerrero Regénesis', normalizedEn: normalizeText('Regenesis Warrior'), normalizedEs: normalizeText('Guerrero Regénesis') },
+      { cardId: '46986414', name: 'Dark Magician', nameEs: 'Mago Oscuro', normalizedEn: normalizeText('Dark Magician'), normalizedEs: normalizeText('Mago Oscuro') },
+    ];
+    const hits = matchTitleFuzzy('Guerrero Regenesis', entries, 3);
+    expect(hits[0]?.cardId).toBe('96540807');
+    expect(hits[0]?.score).toBe(1);
+    // Sin nameEs en el índice, el mismo OCR queda en 0.32 (< 0.6): sin coincidencia.
+    const sinEs = [
+      { cardId: '96540807', name: 'Regenesis Warrior', normalizedEn: normalizeText('Regenesis Warrior') },
+    ];
+    expect(matchTitleFuzzy('Guerrero Regenesis', sinEs, 3)[0]?.score).toBeLessThan(0.6);
+  });
+
   it('HybridScannerPipeline sin galería no rompe: busca vacío y evalúa calidad', () => {
     const pipeline = new HybridScannerPipeline(null);
     expect(pipeline.searchArt(0n)).toEqual([]);
