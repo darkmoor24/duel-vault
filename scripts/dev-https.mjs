@@ -18,10 +18,22 @@
 //
 // Nota: no sube nada a hosting; el túnel apunta a tu localhost y muere
 // cuando cierras el script (Ctrl+C).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 // Solo dígitos: PORT se interpola en un comando de shell.
 const PORT = /^\d+$/.test(process.env.PORT ?? '') ? process.env.PORT : '5173';
+
+// Igual que `predev` de `npm run dev`: copia el WASM de onnxruntime-web a
+// public/ml/ antes de arrancar Vite (este script no pasa por el hook
+// predev porque lanza vite directamente).
+const setup = spawnSync('node', ['scripts/copy-ml-assets.mjs'], {
+  stdio: 'inherit',
+  shell: true,
+});
+if (setup.status !== 0) {
+  console.error('No se pudo preparar el WASM ML (setup:ml).');
+  process.exit(setup.status ?? 1);
+}
 
 const vite = spawn(`npx vite --host --port ${PORT}`, {
   stdio: 'inherit',

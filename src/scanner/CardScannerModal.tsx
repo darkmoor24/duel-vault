@@ -614,7 +614,7 @@ export function CardScannerModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[92dvh] overflow-y-auto border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 safe-pb text-xs">
+      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[92dvh] overflow-y-auto [scrollbar-gutter:stable] border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 safe-pb text-xs">
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5">
           <div>
             <h2 className="font-black text-sm text-white">
@@ -634,14 +634,18 @@ export function CardScannerModal({
           </button>
         </div>
 
-        {/* Cámara en vivo + marco guía 59:86 */}
-        <div className="relative w-full bg-black rounded-xl overflow-hidden border border-zinc-800">
+        {/* Cámara en vivo + marco guía 59:86. El aspect-video va en el
+            contenedor (no en el <video>): así la caja queda reservada
+            antes de que llegue el stream y no cambia de tamaño al
+            encender/apagar la cámara ni al aparecer las filas de
+            resultados debajo. */}
+        <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-zinc-800">
           <video
             ref={videoRef}
             autoPlay
             muted
             playsInline
-            className="w-full aspect-video object-cover bg-black"
+            className="absolute inset-0 h-full w-full object-cover bg-black"
           />
           <div
             ref={overlayRef}

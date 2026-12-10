@@ -1,9 +1,54 @@
 import { defineConfig } from 'vite';
+import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import fs from 'node:fs';
+import path from 'node:path';
+
+// En dev, onnxruntime-web carga el glue WASM con import() dinámico desde
+// wasmPaths ('/ml/ort-wasm-simd-threaded.mjs'). Vite reescribe ese import
+// con ?import y su transform middleware rechaza archivos de /public
+// ("should not be imported from source code"), rompiendo el OCR al abrir
+// la cámara. Este plugin sirve /ml/* directo desde public/ml/ antes de
+// que Vite lo intente transformar. Solo afecta al dev server
+// (configureServer no corre en build); en producción los archivos se
+// sirven tal cual desde dist/ml/.
+function serveMlAssets(): Plugin {
+  return {
+    name: 'serve-ml-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const urlPath = req.url?.split('?')[0] ?? '';
+        if (!urlPath.startsWith('/ml/')) return next();
+        const file = path.join(process.cwd(), 'public', urlPath);
+        if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return next();
+        const ext = path.extname(file);
+        const type =
+          ext === '.mjs' || ext === '.js'
+            ? 'text/javascript'
+            : ext === '.wasm'
+              ? 'application/wasm'
+              : ext === '.json'
+                ? 'application/json'
+                : ext === '.txt'
+                  ? 'text/plain'
+                  : 'application/octet-stream';
+        res.setHeader('Content-Type', type);
+        fs.createReadStream(file).pipe(res);
+      });
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
+  server: {
+    // ngrok genera un subdominio nuevo en cada túnel
+    // (xxxx.ngrok-free.app): permitirlos todos para que
+    // `npm run dev:https` no sea bloqueado por el host check de Vite
+    // ("Blocked request. This host is not allowed").
+    allowedHosts: ['.ngrok-free.app'],
+  },
   // onnxruntime-web: usar la variante "extern wasm" (ort.wasm.min.mjs) para
   // que el binario .wasm NO se empaquete en dist/assets (14.8 MB): en
   // runtime se carga desde /ml/ (wasmPaths), copiado por setup:ml.
@@ -11,6 +56,7 @@ export default defineConfig({
     conditions: ['onnxruntime-web-use-extern-wasm'],
   },
   plugins: [
+    serveMlAssets(),
     react(),
     VitePWA({
       filename: 'sw.js',
