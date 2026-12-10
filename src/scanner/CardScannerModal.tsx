@@ -97,6 +97,7 @@ export function CardScannerModal({
   const [quantity, setQuantity] = useState(1);
 
   const [scanBusy, setScanBusy] = useState(false);
+  const [captured, setCaptured] = useState(false);
   const [matches, setMatches] = useState<FuzzySearchMatch[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<FuzzySearchMatch | null>(null);
   const [matchSummary, setMatchSummary] = useState<CardPhysicalSummary | null>(null);
@@ -121,6 +122,7 @@ export function CardScannerModal({
   const galleryRef = useRef<HashGallery | null>(null);
   const voterRef = useRef<MultiFrameVoter>(new MultiFrameVoter());
   const busyRef = useRef(false);
+  const pausedRef = useRef(false); // true tras Capturar: el bucle en vivo no procesa frames
   const lastOcrAtRef = useRef(0);
   const confirmedRef = useRef(false);
   const cameraOnRef = useRef(false);
@@ -160,8 +162,11 @@ export function CardScannerModal({
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          // 1080p ideal (no exact: degrada con gracia): a 720p la carta
+          // quedaba en ~425x619 px de vídeo y el título en ~45 px de alto;
+          // a 1080p el recorte del título es más nítido para el OCR.
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
         },
         audio: false,
       });
@@ -184,6 +189,8 @@ export function CardScannerModal({
       setCameraOn(false);
       cameraOnRef.current = false;
       confirmedRef.current = false;
+      pausedRef.current = false;
+      setCaptured(false);
       voterRef.current.reset();
       ocrRef.current?.dispose();
       ocrRef.current = null;
@@ -203,6 +210,8 @@ export function CardScannerModal({
     setUpdateMatchedPhoto(false);
     setCopyChoice('none');
     confirmedRef.current = false;
+    pausedRef.current = false;
+    setCaptured(false);
     voterRef.current.reset();
     setGalleryState('loading');
     void loadHashGallery().then((g) => {
@@ -330,8 +339,11 @@ export function CardScannerModal({
     }
   };
 
-  /** Evalúa un frame ya dibujado en frameCanvas: calidad, hash, OCR y votación. */
-  const processFrameCanvas = async () => {
+  /** Evalúa un frame ya dibujado en frameCanvas: calidad, hash, OCR y votación.
+   * En modo captura (`capture`) no hay votación multi-frame: el usuario eligió
+   * el frame, así que un hash confiado o un acuerdo hash+OCR confirma de
+   * inmediato; sin acuerdo se muestra el Top 3 para elegir con 1 toque. */
+  const processFrameCanvas = async (capture = false) => {
     const frameCanvas = frameCanvasRef.current;
     if (!frameCanvas || !frameCanvas.width) return;
     const artCanvas = artCanvasRef.current;
@@ -362,19 +374,24 @@ export function CardScannerModal({
 
     if (gallery && isHashConfident(hashTop)) {
       const top = hashTop[0]!;
-      voterRef.current.push({ cardId: top.cardId, name: top.name });
-      const winner = voterRef.current.winner();
       setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info: `Hash: "${top.name}" (${top.hamming})` }));
       drawDebug();
-      if (winner) {
-        await confirmCandidate(winner.name, 'hash de arte');
+      if (capture) {
+        await confirmCandidate(top.name, 'captura: hash de arte');
+      } else {
+        voterRef.current.push({ cardId: top.cardId, name: top.name });
+        const winner = voterRef.current.winner();
+        if (winner) {
+          await confirmCandidate(winner.name, 'hash de arte');
+        }
       }
       return;
     }
 
-    // Hash con confianza baja/media: OCR quirúrgico del título (throttle 1.5 s).
+    // Hash con confianza baja/media: OCR quirúrgico del título (throttle 1.5 s
+    // en vivo; en captura se corre siempre: el usuario pidió identificar).
     const now = performance.now();
-    if (now - lastOcrAtRef.current >= 1500) {
+    if (capture || now - lastOcrAtRef.current >= 1500) {
       lastOcrAtRef.current = now;
       try {
         if (!ocrRef.current) ocrRef.current = new TitleOcrClient();
@@ -396,15 +413,22 @@ export function CardScannerModal({
           if (best && best.score >= 0.6) {
             const ocrCardId = Number(best.cardId);
             const fused = fuseHashAndOcr(hashTop, ocrCardId);
-            voterRef.current.push({ cardId: ocrCardId, name: best.name });
-            const winner = voterRef.current.winner();
             info = fused
               ? `Hash + OCR coinciden: "${best.name}"`
               : `OCR: "${rawOcr}" -> "${best.name}"`;
             setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: true, hashTop, rawOcr, info }));
             drawDebug();
-            if (winner) {
-              await confirmCandidate(winner.name, 'OCR + hash');
+            if (capture) {
+              if (fused) {
+                await confirmCandidate(best.name, 'captura: OCR + hash');
+              }
+              // Sin fusión no se auto-confirma: el usuario elige 1 toque del Top 3.
+            } else {
+              voterRef.current.push({ cardId: ocrCardId, name: best.name });
+              const winner = voterRef.current.winner();
+              if (winner) {
+                await confirmCandidate(winner.name, 'OCR + hash');
+              }
             }
             return;
           }
@@ -426,7 +450,7 @@ export function CardScannerModal({
   };
 
   /** Captura un frame del vídeo, recorta arte/título con las ROIs exactas y lo evalúa. */
-  const captureLiveFrame = async () => {
+  const captureLiveFrame = async (capture = false) => {
     const video = videoRef.current;
     const overlay = overlayRef.current;
     const frameCanvas = frameCanvasRef.current;
@@ -467,11 +491,39 @@ export function CardScannerModal({
       titleCanvas.height = 48;
       titleCanvas.getContext('2d')?.drawImage(frameCanvas, titleRect.x, titleRect.y, titleRect.width, titleRect.height, 0, 0, titleW, 48);
 
-      await processFrameCanvas();
+      await processFrameCanvas(capture);
     } finally {
       busyRef.current = false;
       setScanBusy(false);
     }
+  };
+
+  /** Captura manual: congela el frame actual y corre la identificación sobre él. */
+  const handleCapture = async () => {
+    if (!cameraOn || scanBusy || captured) return;
+    if (confirmedRef.current) {
+      resumeLive();
+      return;
+    }
+    pausedRef.current = true;
+    // Espera a que termine el frame en vivo en curso, si lo hay (el bucle
+    // ya no arranca otro porque pausedRef está activo).
+    for (let i = 0; i < 30 && busyRef.current; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await captureLiveFrame(true);
+    videoRef.current?.pause();
+    setCaptured(true);
+  };
+
+  /** Vuelve al escaneo en vivo tras una captura (o tras una confirmación). */
+  const resumeLive = () => {
+    pausedRef.current = false;
+    confirmedRef.current = false;
+    voterRef.current.reset();
+    setScan(EMPTY_SCAN);
+    setCaptured(false);
+    void videoRef.current?.play().catch(() => {});
   };
 
   // Bucle de cámara: ~300 ms, esperando al frame anterior.
@@ -481,7 +533,9 @@ export function CardScannerModal({
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       if (cancelled) return;
-      await captureLiveFrame();
+      // En pausa (foto capturada) no se procesan frames; el bucle sigue
+      // vivo para reanudar al instante con "Volver a capturar".
+      if (!pausedRef.current) await captureLiveFrame();
       if (!cancelled) timer = setTimeout(tick, 300);
     };
     timer = setTimeout(tick, 300);
@@ -620,7 +674,7 @@ export function CardScannerModal({
             <h2 className="font-black text-sm text-white">
               {deckContext ? `Escanear para ${deckContext.deckName} (${deckContext.zone})` : 'Escanear carta'}
             </h2>
-            <p className="text-slate-400">Cámara en vivo: centra la carta en el marco 59:86</p>
+            <p className="text-slate-400">Cámara en vivo: centra la carta en el marco 59:86 y toca Capturar</p>
           </div>
           <button
             type="button"
@@ -634,15 +688,15 @@ export function CardScannerModal({
           </button>
         </div>
 
-        {/* Cámara en vivo + marco guía 59:86. El aspect-video va en el
-            contenedor (no en el <video>): así la caja queda reservada
-            antes de que llegue el stream. El shrink-0 es obligatorio: el
-            drawer es flex-col con max-h y, sin él, al aparecer el Top 3
-            o el panel debug el flex encoge este contenedor y el marco
-            cambia de tamaño. Con shrink-0 su tamaño depende solo del
-            ancho del modal (fijo) y del aspect-ratio, nunca del contenido
-            de abajo; el resto hace scroll. */}
-        <div className="relative w-full aspect-video shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
+        {/* Cámara en vivo + marco guía 59:86. Contenedor vertical 3:4
+            (no 16:9): en 16:9 el marco solo ocupaba ~33% del ancho y
+            había que alejar mucho el celular, con la carta pequeña y
+            poco nítida; en 3:4 ocupa ~79% y el celular se acerca más.
+            El shrink-0 es obligatorio: el drawer es flex-col con max-h
+            y, sin él, al aparecer el Top 3 el flex encoge este contenedor.
+            El aspect va en el contenedor (no en el <video>): la caja queda
+            reservada antes de que llegue el stream. */}
+        <div className="relative w-full aspect-[3/4] shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
           <video
             ref={videoRef}
             autoPlay
@@ -650,6 +704,11 @@ export function CardScannerModal({
             playsInline
             className="absolute inset-0 h-full w-full object-cover bg-black"
           />
+          {captured && (
+            <div className="absolute top-2 left-2 px-2 py-1 rounded-full bg-black/70 text-emerald-200 text-[11px] font-semibold pointer-events-none">
+              Foto capturada
+            </div>
+          )}
           <div
             ref={overlayRef}
             className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border-2 border-emerald-400/90 rounded-md pointer-events-none"
@@ -668,6 +727,18 @@ export function CardScannerModal({
             </div>
           )}
         </div>
+        {/* Captura manual: congela el frame y corre la identificación sobre él. */}
+        {cameraOn && (
+          <button
+            type="button"
+            onClick={() => void (captured ? resumeLive() : handleCapture())}
+            disabled={scanBusy}
+            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <CameraIcon className="w-4 h-4 text-white" />
+            {scanBusy ? 'Identificando…' : captured ? 'Volver a capturar' : 'Capturar'}
+          </button>
+        )}
         {cameraOn && (
           <div className="flex items-center gap-2">
             <button
@@ -676,6 +747,8 @@ export function CardScannerModal({
                 stopStream();
                 setCameraOn(false);
                 cameraOnRef.current = false;
+                pausedRef.current = false;
+                setCaptured(false);
               }}
               className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
             >
@@ -684,11 +757,7 @@ export function CardScannerModal({
             {confirmedRef.current && (
               <button
                 type="button"
-                onClick={() => {
-                  confirmedRef.current = false;
-                  voterRef.current.reset();
-                  setScan(EMPTY_SCAN);
-                }}
+                onClick={() => resumeLive()}
                 className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
               >
                 Seguir escaneando
