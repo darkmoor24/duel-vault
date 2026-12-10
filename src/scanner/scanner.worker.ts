@@ -105,7 +105,12 @@ self.onmessage = async (
       ]);
       let outputs: ort.InferenceSession.OnnxValueMapType | null = null;
       try {
-        outputs = await session!.run({ input: inputTensor });
+        // El modelo PaddleOCR llama a su entrada 'x', no 'input': pasar
+        // { input: ... } hace que run falle con "input 'x' is missing in
+        // 'feeds'" y el OCR devuelva vacío siempre. Se lee el nombre de
+        // la sesión para que valga con cualquier variante del modelo.
+        const inputName = session!.inputNames[0] ?? 'x';
+        outputs = await session!.run({ [inputName]: inputTensor });
         const firstKey = Object.keys(outputs)[0];
         if (!firstKey) throw new Error('El modelo OCR no devolvió salidas.');
         const out = outputs[firstKey]!;
