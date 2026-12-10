@@ -25,5 +25,10 @@ Thumbs.db
 # Local graphify index
 graphify-out/
 ml/dataset/cropped/
+public/ml/art_hashes.bin
+art_hash_index.json
+latin_PP-OCRv3_rec.onnx
+latin_dict.txt
 scripts/
+public/ml/.wasm/
 specs.md
