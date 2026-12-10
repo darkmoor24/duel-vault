@@ -20,11 +20,22 @@ Entradas (locales, flujo existente del usuario):
                    (ml/dataset/catalog.json): [{"image_id": ..., "card_id": ...,
                    "name": ...}]  (sin "card_images")
                 La forma 3 es la recomendada si ya la tienes: es el mapeo
-                exacto que uso tu descarga de imagenes.
+                exacto que uso tu descarga de imagenes. Si el catalogo es
+                el UNIFICADO (ml/dataset/catalog_es.json, generado por
+                ml/merge_es_names.py), cada entrada trae ademas `name_es`
+                (nombre oficial en espanol de Yugipedia, o null) y se pasa
+                tal cual al indice. Las formas 1 y 2 no tienen espanol:
+                su `name_es` queda en null.
 
 Salidas (mismo orden en ambos archivos):
   --out-bin     Binario plano de uint64 little-endian (BigUint64Array en TS)
-  --out-index   JSON [{image_id, card_id, name}]
+  --out-index   JSON [{image_id, card_id, name, name_es}]
+
+  NOTA: el nombre es solo una etiqueta del indice. El dHash se calcula
+  SOLO de los pixeles del arte, asi que cambiar nombres (o anadir
+  name_es) NO cambia el .bin: re-correr este script con el catalogo
+  unificado produce un art_hashes.bin byte-identico (verificable con
+  checksum antes/despues). No hacen falta hashes nuevos.
 
 Algoritmo (debe coincidir BIT A BIT con computeArtHash en
 src/scanner/pipeline.ts; si cambia aqui, cambia alli):
@@ -114,32 +125,35 @@ def main() -> int:
     with cardinfo_path.open(encoding="utf-8") as fh:
         cardinfo = json.load(fh)
 
-    # Normalizar a una lista de (image_id, card_id, name). OJO: no se puede
+    # Normalizar a una lista de (image_id, card_id, name, name_es). OJO: no se puede
     # escribir cardinfo.get("data", ...) aqui, porque si cardinfo es una
     # lista (formas 2 y 3) la lista no tiene .get y Python falla ANTES de
     # evaluar el valor por defecto. Primero se pregunta el tipo y despues
     # se lee el contenido.
-    triples: list[tuple[int, int, str]] = []
+    triples: list[tuple[int, int, str, str | None]] = []
     if isinstance(cardinfo, list):
         for item in cardinfo:
             if not isinstance(item, dict):
                 continue
             if "image_id" in item:
-                # Forma 3: catalogo de 01_download_dataset.py
+                # Forma 3: catalogo de 01_download_dataset.py (o el unificado
+                # catalog_es.json, que ademas trae name_es).
+                name_es = item.get("name_es")
                 triples.append(
-                    (int(item["image_id"]), int(item["card_id"]), str(item.get("name", "")))
+                    (int(item["image_id"]), int(item["card_id"]), str(item.get("name", "")),
+                     str(name_es) if name_es else None)
                 )
             else:
                 # Forma 2: lista de cartas de la API
                 for img in item.get("card_images", []) or []:
                     if img.get("id") is not None:
-                        triples.append((int(img["id"]), int(item["id"]), str(item.get("name", ""))))
+                        triples.append((int(img["id"]), int(item["id"]), str(item.get("name", "")), None))
     elif isinstance(cardinfo, dict):
         # Forma 1: volcado de la API {"data": [...]}
         for card in cardinfo.get("data", []) or []:
             for img in card.get("card_images", []) or []:
                 if img.get("id") is not None:
-                    triples.append((int(img["id"]), int(card["id"]), str(card.get("name", ""))))
+                    triples.append((int(img["id"]), int(card["id"]), str(card.get("name", "")), None))
     else:
         print(f"Formato no reconocido en {cardinfo_path}: se esperaba un objeto o una lista.", file=sys.stderr)
         return 1
@@ -147,7 +161,7 @@ def main() -> int:
     entries = []
     hashes = []
     missing = 0
-    for image_id, card_id, name in triples:
+    for image_id, card_id, name, name_es in triples:
         local = find_local_image(images_dir, image_id)
         if local is None:
             # Sin image_url_cropped (o sin archivo local): se salta.
@@ -160,7 +174,7 @@ def main() -> int:
             missing += 1
             continue
         hashes.append(h)
-        entries.append({"image_id": image_id, "card_id": card_id, "name": name})
+        entries.append({"image_id": image_id, "card_id": card_id, "name": name, "name_es": name_es})
         if args.limit and len(entries) >= args.limit:
             break
 
