@@ -200,6 +200,9 @@ export interface FuzzySearchMatch {
   name: string;
   score: number;
   matchedText: string;
+  /** Alias guardados de la carta (p. ej. nombres en español); el primero es
+   * el que el usuario escribió primero y suele ser su nombre ES preferido. */
+  aliases: string[];
 }
 
 export type CopyAction =

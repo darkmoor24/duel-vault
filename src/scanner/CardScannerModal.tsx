@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { CameraIcon, CloseIcon } from '../shell/Icons';
 import {
   addPhysicalCopies,
@@ -98,6 +98,10 @@ export function CardScannerModal({
 
   const [scanBusy, setScanBusy] = useState(false);
   const [captured, setCaptured] = useState(false);
+  // Marco guía ajustable: escala (fracción de la altura del preview) y
+  // desplazamiento en px desde el centro. El aspect 59:86 no cambia.
+  const [frameScale, setFrameScale] = useState(0.86);
+  const [framePos, setFramePos] = useState({ x: 0, y: 0 });
   const [matches, setMatches] = useState<FuzzySearchMatch[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<FuzzySearchMatch | null>(null);
   const [matchSummary, setMatchSummary] = useState<CardPhysicalSummary | null>(null);
@@ -111,6 +115,8 @@ export function CardScannerModal({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const frameDragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const artCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const titleCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -144,6 +150,34 @@ export function CardScannerModal({
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
+  };
+
+  /** Limita el desplazamiento del marco para que no salga del preview. */
+  const clampFramePos = (x: number, y: number, scale: number) => {
+    const preview = previewRef.current;
+    if (!preview) return { x, y };
+    const r = preview.getBoundingClientRect();
+    const fh = scale * r.height;
+    const fw = (fh * 59) / 86;
+    return {
+      x: Math.max(-(r.width - fw) / 2, Math.min((r.width - fw) / 2, x)),
+      y: Math.max(-(r.height - fh) / 2, Math.min((r.height - fh) / 2, y)),
+    };
+  };
+
+  /** Arrastre del marco con 1 dedo (pointer events; touch-action none en el marco). */
+  const onFramePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    frameDragRef.current = { px: e.clientX, py: e.clientY, x: framePos.x, y: framePos.y };
+  };
+  const onFramePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = frameDragRef.current;
+    if (!d) return;
+    setFramePos(clampFramePos(d.x + (e.clientX - d.px), d.y + (e.clientY - d.py), frameScale));
+  };
+  const onFramePointerUp = () => {
+    frameDragRef.current = null;
   };
 
   const startStream = async () => {
@@ -212,6 +246,8 @@ export function CardScannerModal({
     confirmedRef.current = false;
     pausedRef.current = false;
     setCaptured(false);
+    setFrameScale(0.86);
+    setFramePos({ x: 0, y: 0 });
     voterRef.current.reset();
     setGalleryState('loading');
     void loadHashGallery().then((g) => {
@@ -283,7 +319,13 @@ export function CardScannerModal({
     setMatches(hits);
     if (hits[0] && hits[0].score >= 0.78) {
       setSelectedMatch(hits[0]);
-      setCardName(hits[0].name);
+      // Nombre visible: el primer alias guardado si lo hay (suele ser el
+      // nombre en español que el usuario usa), si no el canónico en inglés.
+      // El inglés se conserva como clave canónica: es lo que devuelve
+      // YGOPRODeck, lo que va impreso en la mayoría de las cartas y lo
+      // único que existe para las 14k; los alias ES son opcionales y
+      // varios por carta porque la traducción varía.
+      setCardName(hits[0].aliases[0] ?? hits[0].name);
     }
   };
 
@@ -498,22 +540,26 @@ export function CardScannerModal({
     }
   };
 
-  /** Captura manual: congela el frame actual y corre la identificación sobre él. */
+  /** Captura manual en 2 pasos separados: 1) congela la foto al instante
+   * (pausa el vídeo y el bucle en vivo) y 2) DESPUÉS corre la
+   * identificación sobre esa foto. El botón solo captura: nunca muestra
+   * "Identificando…" ni se bloquea mientras se identifica (el progreso va
+   * en el texto "Analizando…" de abajo). */
   const handleCapture = async () => {
-    if (!cameraOn || scanBusy || captured) return;
+    if (!cameraOn || captured) return;
     if (confirmedRef.current) {
       resumeLive();
       return;
     }
     pausedRef.current = true;
+    videoRef.current?.pause();
+    setCaptured(true);
     // Espera a que termine el frame en vivo en curso, si lo hay (el bucle
     // ya no arranca otro porque pausedRef está activo).
     for (let i = 0; i < 30 && busyRef.current; i++) {
       await new Promise((r) => setTimeout(r, 100));
     }
     await captureLiveFrame(true);
-    videoRef.current?.pause();
-    setCaptured(true);
   };
 
   /** Vuelve al escaneo en vivo tras una captura (o tras una confirmación). */
@@ -648,10 +694,11 @@ export function CardScannerModal({
           name: err.existingCard.name,
           score: 1,
           matchedText: err.existingCard.name,
+          aliases: err.existingCard.aliases,
         });
-        setCardName(err.existingCard.name);
+        setCardName(err.existingCard.aliases[0] ?? err.existingCard.name);
         setErrorMsg(
-          `Esta carta ya existe en tu colección como "${err.existingCard.name}". Revisa las opciones abajo para usarla o añadir copias.`,
+          `Esta carta ya existe en tu colección como "${err.existingCard.aliases[0] ?? err.existingCard.name}". Revisa las opciones abajo para usarla o añadir copias.`,
         );
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar.');
@@ -696,7 +743,7 @@ export function CardScannerModal({
             y, sin él, al aparecer el Top 3 el flex encoge este contenedor.
             El aspect va en el contenedor (no en el <video>): la caja queda
             reservada antes de que llegue el stream. */}
-        <div className="relative w-full aspect-[3/4] shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
+        <div ref={previewRef} className="relative w-full aspect-[3/4] shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
           <video
             ref={videoRef}
             autoPlay
@@ -711,8 +758,16 @@ export function CardScannerModal({
           )}
           <div
             ref={overlayRef}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border-2 border-emerald-400/90 rounded-md pointer-events-none"
-            style={{ aspectRatio: '59 / 86', height: '86%' }}
+            onPointerDown={onFramePointerDown}
+            onPointerMove={onFramePointerMove}
+            onPointerUp={onFramePointerUp}
+            onPointerCancel={onFramePointerUp}
+            className="absolute left-1/2 top-1/2 border-2 border-emerald-400/90 rounded-md touch-none cursor-grab active:cursor-grabbing"
+            style={{
+              aspectRatio: '59 / 86',
+              height: `${frameScale * 100}%`,
+              transform: `translate(calc(-50% + ${framePos.x}px), calc(-50% + ${framePos.y}px))`,
+            }}
           />
           {!cameraOn && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/60">
@@ -732,12 +787,44 @@ export function CardScannerModal({
           <button
             type="button"
             onClick={() => void (captured ? resumeLive() : handleCapture())}
-            disabled={scanBusy}
-            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-60"
+            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center gap-2"
           >
             <CameraIcon className="w-4 h-4 text-white" />
-            {scanBusy ? 'Identificando…' : captured ? 'Volver a capturar' : 'Capturar'}
+            {captured ? 'Volver a capturar' : 'Capturar'}
           </button>
+        )}
+        {/* Marco ajustable: arrastra el recuadro para moverlo, desliza para su tamaño. */}
+        {cameraOn && (
+          <div className="flex items-center gap-2">
+            <label htmlFor="frame-size" className="text-zinc-400 whitespace-nowrap">
+              Marco
+            </label>
+            <input
+              id="frame-size"
+              type="range"
+              min={50}
+              max={100}
+              value={Math.round(frameScale * 100)}
+              onChange={(e) => {
+                const s = Number(e.target.value) / 100;
+                setFrameScale(s);
+                setFramePos((p) => clampFramePos(p.x, p.y, s));
+              }}
+              className="flex-1 accent-emerald-500"
+              aria-label="Tamaño del marco"
+            />
+            <span className="text-zinc-400 w-9 text-right">{Math.round(frameScale * 100)}%</span>
+            <button
+              type="button"
+              onClick={() => {
+                setFrameScale(0.86);
+                setFramePos({ x: 0, y: 0 });
+              }}
+              className="px-2 py-1 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
+            >
+              Centrar
+            </button>
+          </div>
         )}
         {cameraOn && (
           <div className="flex items-center gap-2">

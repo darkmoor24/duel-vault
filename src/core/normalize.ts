@@ -122,6 +122,7 @@ export function fuzzySearchCards(
         name: entry.name,
         score: Number(bestScore.toFixed(4)),
         matchedText,
+        aliases: entry.aliases,
       });
     }
   }

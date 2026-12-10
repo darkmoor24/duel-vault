@@ -65,6 +65,7 @@ describe('core-storage invariants', () => {
     const hits = await searchCardsFuzzy('flor de ceniza');
     expect(hits[0]?.id).toBe(ash.id);
     expect(hits[0]?.matchedText).toBe('Flor de Ceniza & Primavera Feliz');
+    expect(hits[0]?.aliases).toEqual(['Flor de Ceniza & Primavera Feliz']);
   });
 
   it('enforces unique case-insensitive deck names', async () => {
