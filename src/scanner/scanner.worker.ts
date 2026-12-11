@@ -24,8 +24,23 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { ML_BASE, ctcGreedyDecode } from './pipeline';
 
-export const OCR_MODEL_URLS = [`${ML_BASE}latin_PP-OCRv3_rec.onnx`, `${ML_BASE}latin_PP-OCRv4_rec.onnx`];
-export const OCR_DICT_URL = `${ML_BASE}latin_dict.txt`;
+// La base ML que usa el worker. Por defecto es ML_BASE ('./ml/'), pero esa
+// ruta relativa se resuelve contra la URL del SCRIPT del worker
+// (…/assets/scanner.worker-*.js), no contra la pagina, asi que en un
+// subpath como GitHub Pages (/duel-vault/) quedaria en
+// …/assets/ml/… (404) aunque la galeria (hilo principal) si cargue.
+// Por eso el hilo principal pasa la base ABSOLUTA en el mensaje 'init'
+// (resuelta contra la URL de la pagina) y el worker la usa aqui.
+let resolvedMlBase = ML_BASE;
+
+export function ocrModelUrls(base = resolvedMlBase): string[] {
+  return [`${base}latin_PP-OCRv3_rec.onnx`, `${base}latin_PP-OCRv4_rec.onnx`];
+}
+
+export function ocrDictUrl(base = resolvedMlBase): string {
+  return `${base}latin_dict.txt`;
+}
+
 export const OCR_MODEL_MISSING_MSG =
   'Modelo OCR no instalado en local: falta /ml/latin_PP-OCRv3_rec.onnx (el modelo latino de la era v4; ' +
   'latin_PP-OCRv4_rec no existe oficialmente) o /ml/latin_dict.txt. ' +
@@ -39,12 +54,12 @@ async function ensureReady(): Promise<void> {
   if (session && dict) return;
   if (initError) throw new Error(initError);
   try {
-    ort.env.wasm.wasmPaths = ML_BASE;
+    ort.env.wasm.wasmPaths = resolvedMlBase;
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.simd = true;
     ort.env.wasm.proxy = false;
 
-    const dictRes = await fetch(OCR_DICT_URL);
+    const dictRes = await fetch(ocrDictUrl());
     if (!dictRes.ok) throw new Error(OCR_MODEL_MISSING_MSG);
     const dictText = await dictRes.text();
     const lines = dictText.split(/\r?\n/).filter((l) => l.length > 0);
@@ -53,7 +68,7 @@ async function ensureReady(): Promise<void> {
     dict = [...lines, ' '];
 
     let lastErr: unknown = null;
-    for (const url of OCR_MODEL_URLS) {
+    for (const url of ocrModelUrls()) {
       try {
         session = await ort.InferenceSession.create(url, {
           executionProviders: ['wasm'],
@@ -85,11 +100,22 @@ export interface TitleInput {
 }
 
 self.onmessage = async (
-  ev: MessageEvent<{ id: number; type: 'init' | 'recognize'; title?: TitleInput }>,
+  ev: MessageEvent<{
+    id: number;
+    type: 'init' | 'recognize';
+    title?: TitleInput;
+    mlBase?: string;
+  }>,
 ) => {
   const { id, type, title } = ev.data;
   try {
     if (type === 'init') {
+      // Base ML absoluta resuelta por el hilo principal contra la URL de la
+      // pagina. Sin ella, './ml/' se resolveria contra la URL del script del
+      // worker (…/assets/…) y el modelo/dict darian 404 bajo un subpath.
+      if (typeof ev.data.mlBase === 'string' && ev.data.mlBase.length > 0) {
+        resolvedMlBase = ev.data.mlBase;
+      }
       await ensureReady();
       self.postMessage({ id, ok: true, ocrAvailable: true });
       return;

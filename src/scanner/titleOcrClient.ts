@@ -2,6 +2,7 @@
 // si el modelo/dict no están instalados en local, init() rechaza con el
 // mensaje claro del worker y el llamador debe seguir en modo solo-hash.
 import type { OcrTitleResult, TitleTensor } from './types';
+import { ML_BASE } from './pipeline';
 
 export class TitleOcrClient {
   private worker: Worker | null = null;
@@ -37,9 +38,15 @@ export class TitleOcrClient {
   async init(): Promise<void> {
     const worker = this.getWorker();
     const id = this.nextId++;
+    // Base ML absoluta resuelta contra la URL de la pagina. El worker vive
+    // en …/assets/ y una ruta relativa ('./ml/') se resolveria contra su
+    // propio script (…/assets/ml/…, 404) en vez de contra la raiz de la app,
+    // asi que la base se le pasa ya resuelta. Funciona igual en local, en
+    // Netlify (raiz) y en GitHub Pages (subpath /duel-vault/).
+    const mlBase = new URL(ML_BASE, location.href).href;
     await new Promise<OcrTitleResult>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      worker.postMessage({ id, type: 'init' });
+      worker.postMessage({ id, type: 'init', mlBase });
     });
     this.ocrAvailable = true;
   }

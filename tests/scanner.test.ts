@@ -276,3 +276,35 @@ describe('Etapa 3: votación multi-frame', () => {
     expect(pipeline.voter).toBeInstanceOf(MultiFrameVoter);
   });
 });
+
+describe('Base ML: el worker necesita la base ABSOLUTA de la pagina', () => {
+  // ML_BASE en produccion es './ml/' (vite base './'). En Vitest
+  // import.meta.env.BASE_URL es '/' y ML_BASE queda '/ml/', asi que el test
+  // usa el literal de produccion para no depender del entorno de test.
+  const prodMlBase = './ml/';
+  it('resuelve ML_BASE contra la URL de la pagina (GitHub Pages, Netlify, local)', () => {
+    // Es lo que hace TitleOcrClient.init(): new URL(ML_BASE, location.href).
+    expect(new URL(prodMlBase, 'https://darkmoor24.github.io/duel-vault/').href).toBe(
+      'https://darkmoor24.github.io/duel-vault/ml/',
+    );
+    expect(new URL(prodMlBase, 'https://llama-bc8796.netlify.app/').href).toBe(
+      'https://llama-bc8796.netlify.app/ml/',
+    );
+    expect(new URL(prodMlBase, 'http://localhost:5173/').href).toBe('http://localhost:5173/ml/');
+  });
+
+  it('la ruta relativa NO se puede resolver contra el script del worker (vive en /assets/)', () => {
+    // Regresion: el worker esta en …/assets/scanner.worker-*.js. Si el worker
+    // usara ML_BASE ('./ml/') tal cual, fetch() lo resolveria contra su
+    // propio script y daria 404 bajo un subpath, aunque la galeria (hilo
+    // principal, resuelta contra la pagina) si cargue. Por eso el hilo
+    // principal le pasa la base ya resuelta en el mensaje 'init'.
+    expect(
+      new URL(prodMlBase, 'https://darkmoor24.github.io/duel-vault/assets/scanner.worker-Ckc9pH8x.js')
+        .href,
+    ).toBe('https://darkmoor24.github.io/duel-vault/assets/ml/');
+    expect(
+      new URL(prodMlBase, 'https://darkmoor24.github.io/duel-vault/').href,
+    ).not.toBe('https://darkmoor24.github.io/duel-vault/assets/ml/');
+  });
+});
