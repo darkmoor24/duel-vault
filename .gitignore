@@ -1,0 +1,35 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Generated self-hosted OCR assets (copied from node_modules on dev/build)
+public/ocr/
+
+# Legacy v1 binaries & personal audio (copyright protection)
+vendor/tailwindcss.exe
+assets/sfx.mp3
+
+# Private signing keys & secrets (NEVER commit)
+keys/
+*.private.json
+*.private.pem
+.env
+.env.local
+
+# OS & temp captures
+shot*.png
+.DS_Store
+Thumbs.db
+
+# Local graphify index
+graphify-out/
+ml/dataset/cropped/
+public/ml/art_hashes.bin
+art_hash_index.json
+latin_PP-OCRv3_rec.onnx
+latin_dict.txt
+public/ml/set_codes.json
+scripts/
+public/ml/.wasm/
+specs.md
