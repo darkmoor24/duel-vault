@@ -1,7 +1,7 @@
 # Plan de trabajo — Bugs y mejoras (Duel Vault v2)
 
 > Documento vivo. Nada implementado todavía; cada ítem se marca hecho al verificarse.
-> Base: **v2.0.0** (commit `d4b8ce50`) · Registrado: 2026-12-11 · **18 pendientes**
+> Base: **v2.0.0** (commit `d4b8ce50`) · Registrado: 2026-12-11 · **17 pendientes**
 
 ## Objetivo
 
@@ -81,7 +81,7 @@ por cada cosa compartida, sin cambiar lo que ya funciona?
   antes si hace falta un panel de admin y qué gestiona. (La licencia Ed25519
   ya existe; falta el flujo de pruebas y el de generación.)
 
-## Fase G — Escáner (efectos al capturar y detección foil)
+## Fase G — Escáner (efectos al capturar)
 
 - [ ] **16. Al capturar la foto se aplican los efectos, sin importar el camino** — `scanner/`
   Hecho cuando: al capturar la foto — ya sea desde el botón, por OCR+hash o
@@ -91,12 +91,6 @@ por cada cosa compartida, sin cambiar lo que ya funciona?
   si hubo coincidencias, el Top 3 sigue visible para elegir una.
   (Hoy el auto-confirmar por título+imagen ya oculta marco/slider/Centrar
   y Top 3; falta que los tres caminos de captura se comporten igual.)
-- [ ] **18. Mejorar la detección en foil con filtros adicionales si hace falta** — `scanner/`
-  Hecho cuando: las cartas foil (UR, Starlight, etc.) se detectan mejor. Si
-  para lograrlo hace falta agregar otros filtros de imagen al pipeline
-  (preproceso antes del hash/OCR), se agregan. Es la excepción autorizada a
-  la regla de no tocar la lógica del pipeline: los filtros de detección foil
-  sí se pueden tocar; el resto de umbrales/ROIs/fórmulas, no.
 
 ## Supuestos a validar (antes de implementar)
 
@@ -106,9 +100,8 @@ por cada cosa compartida, sin cambiar lo que ya funciona?
 
 ## No se hace (por ahora)
 
-- Cambiar la lógica del pipeline del escáner (umbrales, ROIs, fórmulas),
-  salvo los filtros de detección foil del ítem 18, que sí están autorizados.
-- Añadir features fuera de estos 18 ítems.
+- Cambiar la lógica del pipeline del escáner (umbrales, ROIs, fórmulas).
+- Añadir features fuera de estos 17 ítems.
 - Migrar el OCR a v5 o cambiar el modelo.
 - Tocar el dataset local (+13k imágenes) ni los assets de `public/ml/`.
 
@@ -122,7 +115,7 @@ cada fase antes de seguir con la siguiente.
 
 ## Futura v4
 
-> No es parte de los 18 ítems de v2 ni se cuenta en los pendientes. Es el
+> No es parte de los 17 ítems de v2 ni se cuenta en los pendientes. Es el
 > trabajo a futuro: mejorar el modelo OCR y un generador de decks.
 
 ### Mejora del modelo OCR (reentrenamiento y aprendizaje)
@@ -159,6 +152,10 @@ hacer primero; el (B) es un proyecto aparte.
   Hecho cuando: el entrenamiento incluye aumento (glare, desenfoque,
   perspectiva, brillo) y/o se mezclan recortes de fotos reales validadas
   (Nivel A3), para que el modelo generalice a fotos y no solo a renders.
+  Si hacen falta otros filtros de tratamiento de imagen para mejorar la
+  detección (escala de grises, contraste, ecualización, etc., como se usa al
+  entrenar modelos), se aplican — en especial para las cartas foil, donde el
+  brillo del foil es lo que más confunde la lectura del título.
 - [ ] **V4-B4. Evaluar contra el modelo base**
   Hecho cuando: hay un set de validación apartado (títulos no vistos) y se
   mide precisión / CER del modelo afinado vs el base, en renders y en fotos
@@ -205,7 +202,7 @@ hacer primero; el (B) es un proyecto aparte.
 | `duel/` | 1, 2 |
 | `vault/` | 3, 4, 5, 6, 8, 9, 12, 15, 17 |
 | `scanner/` + `vault/` + `core/` | 7, 13, 14 |
-| `scanner/` | 16, 18 |
+| `scanner/` | 16 |
 | Todo `src/` (modular) | 10 |
 | `core/licensing.ts` | 11 |
 
@@ -220,4 +217,4 @@ hacer primero; el (B) es un proyecto aparte.
 | 2026-12-11 | Ítem 16: al capturar la foto (botón, OCR+hash o coincidencia OCR) se aplican los efectos (flash, ocultar marco/slider/Centrar y Top 3 solo si no hay coincidencias). |
 | 2026-12-11 | Sección "Futura v4 — Mejora del modelo OCR": matriz de aprendizaje offline (A1–A3) y reentrenamiento con el dataset `akumoth/ygo_card_img` (B1–B6), con sus supuestos y límites. No se cuenta en los 16 pendientes de v2. |
 | 2026-12-11 | Ítem 2 aclarado: los VFX son de daño/salud. Ítem 17: layouts para ver la colección (lista, flex/grid, por imagen) y los decks como cuadrícula de cajas estilo Master Duel. V4-C1: generador/constructor de decks tipo Master Duel / Master Duel Pro (open source, como referencia). La sección v4 ahora agrupa OCR y generador de decks. |
-| 2026-12-11 | Ítem 18: mejorar la detección en foil con filtros adicionales si hace falta (excepción autorizada a no tocar el pipeline). Los planes quedaron en el repo (docs/). |
+| 2026-12-11 | Los planes quedaron en el repo (docs/). V4-B3: si hacen falta filtros de tratamiento de imagen (escala de grises, contraste, etc.) para mejorar la detección, sobre todo en foil, se aplican al entrenar. |
