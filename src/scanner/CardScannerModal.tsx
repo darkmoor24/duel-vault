@@ -111,6 +111,10 @@ export function CardScannerModal({
     deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN',
   );
   const [quantity, setQuantity] = useState(1);
+  // Cantidad personalizada (solo colección, sin límite): el usuario escribe
+  // un número >= 4. En un mazo el máximo es 3, así que ahí no se muestra.
+  const [qtyCustomOpen, setQtyCustomOpen] = useState(false);
+  const [customQtyInput, setCustomQtyInput] = useState('');
 
   const [scanBusy, setScanBusy] = useState(false);
   const [captured, setCaptured] = useState(false);
@@ -126,6 +130,16 @@ export function CardScannerModal({
   >(() => centeredQuad(0.86, 360, 480));
   // Flash blanco breve al capturar (efecto de obturador).
   const [flash, setFlash] = useState(false);
+  const flashTimeoutRef = useRef<number | null>(null);
+  /** Efecto de obturador: flash blanco que se desvanece (~350 ms). Se dispara
+   *  en cada captura, manual (Capturar) o automática (acuerdo título+imagen).
+   *  Usa una animación CSS (corre en el compositor) para que se vea aunque el
+   *  hilo principal esté ocupado con el warp/hash de la captura. */
+  const triggerFlash = () => {
+    setFlash(true);
+    if (flashTimeoutRef.current !== null) window.clearTimeout(flashTimeoutRef.current);
+    flashTimeoutRef.current = window.setTimeout(() => setFlash(false), 400);
+  };
   // true cuando la confirmación fue por acuerdo título+imagen
   // (auto-confirmación): se ocultan el marco, el slider/Centrar y el Top 3.
   const [autoConfirmed, setAutoConfirmed] = useState(false);
@@ -332,6 +346,12 @@ export function CardScannerModal({
     setAutoConfirmed(false);
     setSavedMsg('');
     setFlash(false);
+    if (flashTimeoutRef.current !== null) {
+      window.clearTimeout(flashTimeoutRef.current);
+      flashTimeoutRef.current = null;
+    }
+    setQtyCustomOpen(false);
+    setCustomQtyInput('');
     voterRef.current.reset();
     setGalleryState('loading');
     void loadHashGallery().then((g) => {
@@ -440,6 +460,9 @@ export function CardScannerModal({
     const display = displayCardName(candidate.name, candidate.nameEs);
     confirmedCanonicalRef.current = candidate.name;
     confirmedDisplayRef.current = display;
+    // Efecto de obturador también en la captura automática: la foto se
+    // "toma" al confirmar, igual que al tocar Capturar.
+    triggerFlash();
     freezePreview();
     setCardName(display);
     setAutoConfirmed(isFusion);
@@ -697,8 +720,7 @@ export function CardScannerModal({
       resumeLive();
       return;
     }
-    setFlash(true);
-    window.setTimeout(() => setFlash(false), 160);
+    triggerFlash();
     pausedRef.current = true;
     videoRef.current?.pause();
     setCaptured(true);
@@ -732,6 +754,8 @@ export function CardScannerModal({
     setCodeSuggestions([]);
     setAliasInput('');
     setQuantity(1);
+    setQtyCustomOpen(false);
+    setCustomQtyInput('');
     setMatches([]);
     setSelectedMatch(null);
     setMatchSummary(null);
@@ -1007,6 +1031,8 @@ export function CardScannerModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {/* Keyframes del flash de captura (efecto de obturador). */}
+      <style>{`@keyframes scanner-flash { from { opacity: 1; } to { opacity: 0; } }`}</style>
       <div className="w-full h-[100dvh] overflow-y-auto [scrollbar-gutter:stable] p-3 sm:p-4 flex flex-col gap-3 safe-pb text-xs">
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5">
           <div>
@@ -1046,7 +1072,10 @@ export function CardScannerModal({
             className="absolute inset-0 h-full w-full object-cover bg-black"
           />
           {flash && (
-            <div className="absolute inset-0 z-20 bg-white pointer-events-none" />
+            <div
+              className="absolute inset-0 z-30 bg-white pointer-events-none"
+              style={{ animation: 'scanner-flash 0.35s ease-out forwards' }}
+            />
           )}
           {captured && (
             <div className="absolute top-2 left-2 z-10 px-2 py-1 rounded-full bg-black/70 text-emerald-200 text-[11px] font-semibold pointer-events-none">
@@ -1422,7 +1451,10 @@ export function CardScannerModal({
               placeholder="Alias opcional ES/EN (separados por coma)"
               className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-xs text-zinc-100 outline-none"
             />
-            {!deckContext && (
+            {/* Zona a la que se envía: solo cuando se agrega desde el módulo
+                de decks. Desde la colección no se muestra: la carta va a la
+                colección general y no hay zona que elegir. */}
+            {deckContext && (
               <div className="flex items-center justify-between text-zinc-300">
                 <span>Zona por defecto:</span>
                 <div className="flex gap-1.5">
@@ -1443,7 +1475,9 @@ export function CardScannerModal({
           </div>
         )}
 
-        {/* Quick 1 | 2 | 3 Copy Selector */}
+        {/* Cantidad de copias. En un mazo el máximo es 3 (solo 1|2|3). En la
+            colección no hay límite: 1|2|3 y "Personalizado" para escribir un
+            número >= 4. */}
         <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-800 rounded-xl p-2.5">
           <span className="font-semibold text-zinc-300">
             {deckContext ? 'Copias en este mazo:' : selectedMatch ? 'Sumar copias nuevas:' : 'Copias físicas iniciales:'}
@@ -1452,7 +1486,11 @@ export function CardScannerModal({
             {[1, 2, 3].map((n) => (
               <button
                 key={n}
-                onClick={() => setQuantity(n)}
+                onClick={() => {
+                  setQuantity(n);
+                  setQtyCustomOpen(false);
+                  setCustomQtyInput('');
+                }}
                 className={`w-10 h-9 rounded-lg font-bold text-sm transition ${
                   quantity === n
                     ? 'bg-amber-500 text-zinc-950'
@@ -1462,13 +1500,54 @@ export function CardScannerModal({
                 {n}
               </button>
             ))}
+            {!deckContext && (
+              <button
+                onClick={() => {
+                  setQtyCustomOpen(true);
+                  setCustomQtyInput(quantity >= 4 ? String(quantity) : '');
+                }}
+                className={`px-2.5 h-9 rounded-lg font-bold text-xs transition ${
+                  qtyCustomOpen || quantity >= 4
+                    ? 'bg-amber-500 text-zinc-950'
+                    : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                }`}
+              >
+                Personalizado
+              </button>
+            )}
           </div>
         </div>
-        {deckContext && (
-          <p className="text-zinc-500">
-            En un mazo el máximo es 3 copias por carta; en tu colección no hay límite.
-          </p>
+        {!deckContext && (qtyCustomOpen || quantity >= 4) && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <label htmlFor="scan-custom-qty" className="text-zinc-300 font-semibold">
+                Cantidad personalizada:
+              </label>
+              <input
+                id="scan-custom-qty"
+                type="number"
+                min={4}
+                inputMode="numeric"
+                value={customQtyInput}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setCustomQtyInput(value);
+                  const n = parseInt(value, 10);
+                  if (!Number.isNaN(n) && n >= 4) setQuantity(n);
+                }}
+                placeholder="4 o más"
+                className="w-24 rounded-lg bg-zinc-950 border border-zinc-700 px-3 py-1.5 text-sm text-zinc-100 outline-none"
+              />
+            </div>
+            {customQtyInput !== '' &&
+              (Number.isNaN(parseInt(customQtyInput, 10)) || parseInt(customQtyInput, 10) < 4) && (
+                <p className="text-amber-300">El número personalizado debe ser 4 o mayor.</p>
+              )}
+          </div>
         )}
+        <p className="text-zinc-500">
+          En un mazo el máximo es 3 copias por carta; en tu colección no hay límite.
+        </p>
 
         {errorMsg && <p className="text-rose-400 font-medium">{errorMsg}</p>}
 
