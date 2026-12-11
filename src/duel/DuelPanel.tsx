@@ -37,6 +37,7 @@ import {
   createInitialDuelStoreState,
   duelReducer,
   duelSelectors,
+  type ActiveDuelModal,
 } from './duelStore';
 import { CoinModal, ConfirmModal, DiceModal, DuelSummaryModal } from './DuelSimpleModals';
 import { DuelToolsDrawer } from './DuelToolsDrawer';
@@ -48,6 +49,22 @@ import { PlayerStage } from './PlayerStage';
 export interface DuelPanelProps {
   onOpenMenu: () => void;
   hasSettingsAlert?: boolean;
+}
+
+/** Clears one per-player timeout slot (and nulls it) if a timer is pending. */
+function clearTimeoutSlot(slots: [number | null, number | null], idx: 0 | 1): void {
+  if (slots[idx] !== null) {
+    window.clearTimeout(slots[idx]!);
+    slots[idx] = null;
+  }
+}
+
+/** Clears one per-player animation-frame slot (and nulls it) if a frame is pending. */
+function clearRafSlot(slots: [number | null, number | null], idx: 0 | 1): void {
+  if (slots[idx] !== null) {
+    cancelAnimationFrame(slots[idx]!);
+    slots[idx] = null;
+  }
 }
 
 export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelProps) {
@@ -164,35 +181,25 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   }, []);
 
   const cancelPlayerVisuals = useCallback((idx: 0 | 1) => {
-    if (delayTimersRef.current[idx] !== null) {
-      window.clearTimeout(delayTimersRef.current[idx]!);
-      delayTimersRef.current[idx] = null;
-    }
-    if (rafHandlesRef.current[idx] !== null) {
-      cancelAnimationFrame(rafHandlesRef.current[idx]!);
-      rafHandlesRef.current[idx] = null;
-    }
-    if (vfxTimersRef.current[idx] !== null) {
-      window.clearTimeout(vfxTimersRef.current[idx]!);
-      vfxTimersRef.current[idx] = null;
-    }
-    if (shakeTimersRef.current[idx] !== null) {
-      window.clearTimeout(shakeTimersRef.current[idx]!);
-      shakeTimersRef.current[idx] = null;
-    }
+    clearTimeoutSlot(delayTimersRef.current, idx);
+    clearRafSlot(rafHandlesRef.current, idx);
+    clearTimeoutSlot(vfxTimersRef.current, idx);
+    clearTimeoutSlot(shakeTimersRef.current, idx);
   }, []);
+
+  const cancelAllPlayerVisuals = useCallback(() => {
+    cancelPlayerVisuals(0);
+    cancelPlayerVisuals(1);
+  }, [cancelPlayerVisuals]);
 
   useEffect(() => {
     return () => {
-      cancelPlayerVisuals(0);
-      cancelPlayerVisuals(1);
+      cancelAllPlayerVisuals();
     };
-  }, [cancelPlayerVisuals]);
+  }, [cancelAllPlayerVisuals]);
 
   const animateLp = useCallback((idx: 0 | 1, targetLp: number, durationMs = 520) => {
-    if (rafHandlesRef.current[idx] !== null) {
-      cancelAnimationFrame(rafHandlesRef.current[idx]!);
-    }
+    clearRafSlot(rafHandlesRef.current, idx);
     const startVal = displayLpRef.current[idx];
     if (startVal === targetLp) return;
     const startTs = performance.now();
@@ -211,10 +218,49 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     rafHandlesRef.current[idx] = requestAnimationFrame(step);
   }, []);
 
+  const animateBothLp = useCallback(
+    (targetLp: number, durationMs: number) => {
+      animateLp(0, targetLp, durationMs);
+      animateLp(1, targetLp, durationMs);
+    },
+    [animateLp],
+  );
+
+  /** Clears the flipping/rolling flag of a coin/dice modal once its animation ends. */
+  const scheduleRandomizerStop = useCallback((kind: 'coin' | 'dice', delayMs: number) => {
+    window.setTimeout(() => {
+      dispatch({
+        type: 'MODAL_UPDATE',
+        updater: (prev) => {
+          if (prev?.kind === 'coin' && kind === 'coin') return { ...prev, flipping: false };
+          if (prev?.kind === 'dice' && kind === 'dice') return { ...prev, rolling: false };
+          return prev;
+        },
+      });
+    }, delayMs);
+  }, []);
+
+  /**
+   * Patches the active modal's draft fields, but only when it is the expected
+   * kind — modal inputs use this so a stale update can't touch another modal.
+   */
+  function patchActiveModal<K extends ActiveDuelModal['kind']>(
+    kind: K,
+    patch: Partial<Omit<Extract<ActiveDuelModal, { kind: K }>, 'kind'>>,
+  ): void {
+    dispatch({
+      type: 'MODAL_UPDATE',
+      updater: (prev) =>
+        prev?.kind === kind
+          ? ({ ...prev, ...patch } as Extract<ActiveDuelModal, { kind: K }>)
+          : prev,
+    });
+  }
+
   const triggerCombatVfx = useCallback(
     (idx: 0 | 1, type: 'damage' | 'heal' | 'halve', amount: number) => {
-      if (vfxTimersRef.current[idx] !== null) window.clearTimeout(vfxTimersRef.current[idx]!);
-      if (shakeTimersRef.current[idx] !== null) window.clearTimeout(shakeTimersRef.current[idx]!);
+      clearTimeoutSlot(vfxTimersRef.current, idx);
+      clearTimeoutSlot(shakeTimersRef.current, idx);
       const key = Date.now() + idx;
       dispatch({ type: 'VFX_SET', player: idx, vfx: { key, type, amount } });
 
@@ -400,8 +446,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
 
   const executeUndo = () => {
     if (session.history.length === 0) return;
-    cancelPlayerVisuals(0);
-    cancelPlayerVisuals(1);
+    cancelAllPlayerVisuals();
     const next = undoLastAction(session);
     commitSession(next);
     animateLp(0, next.players[0].lp, 340);
@@ -410,8 +455,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   };
 
   const executeReset = () => {
-    cancelPlayerVisuals(0);
-    cancelPlayerVisuals(1);
+    cancelAllPlayerVisuals();
     const next = applyReset(session);
     setPlayerTimers([
       resetTimer(next.timer, next.timer.durationSec),
@@ -419,8 +463,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     ]);
     restartDrawPhaseClock();
     commitSession(next);
-    animateLp(0, 8000, 360);
-    animateLp(1, 8000, 360);
+    animateBothLp(8000, 360);
     dispatch({ type: 'DUEL_ACTIVE_SET', active: false });
     dispatch({ type: 'MODAL_CLOSE' });
   };
@@ -469,8 +512,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   };
 
   const finalizeStartDuel = (starter: 0 | 1) => {
-    cancelPlayerVisuals(0);
-    cancelPlayerVisuals(1);
+    cancelAllPlayerVisuals();
     let next = startNewDuel(session, starter);
     const baseTimer = resetTimer(next.timer, next.timer.durationSec);
     if (next.timer.enabled) {
@@ -486,8 +528,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     }
     restartDrawPhaseClock();
     commitSession(next);
-    animateLp(0, 8000, 320);
-    animateLp(1, 8000, 320);
+    animateBothLp(8000, 320);
     dispatch({ type: 'MODAL_CLOSE' });
     dispatch({ type: 'DUEL_ACTIVE_SET', active: true });
     dispatch({ type: 'INITIAL_DRAW_SET', open: true });
@@ -505,12 +546,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           ? { ...prev, face, spinKey: prev.spinKey + 1, flipping: true }
           : prev,
     });
-    window.setTimeout(() => {
-      dispatch({
-        type: 'MODAL_UPDATE',
-        updater: (prev) => (prev?.kind === 'coin' ? { ...prev, flipping: false } : prev),
-      });
-    }, 1050);
+    scheduleRandomizerStop('coin', 1050);
   };
 
   const triggerStandaloneDice = () => {
@@ -524,12 +560,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           ? { ...prev, value, rollKey: prev.rollKey + 1, rolling: true }
           : prev,
     });
-    window.setTimeout(() => {
-      dispatch({
-        type: 'MODAL_UPDATE',
-        updater: (prev) => (prev?.kind === 'dice' ? { ...prev, rolling: false } : prev),
-      });
-    }, 1450);
+    scheduleRandomizerStop('dice', 1450);
   };
 
   const savePlayerProfile = (nameVal: string) => {
@@ -732,12 +763,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           session={session}
           isBattlePhase={duelSelectors.isBattlePhase(session)}
           inputVal={activeModal.inputVal}
-          setInputVal={(val) =>
-            dispatch({
-              type: 'MODAL_UPDATE',
-              updater: (prev) => (prev?.kind === 'lp' ? { ...prev, inputVal: val } : prev),
-            })
-          }
+          setInputVal={(val) => patchActiveModal('lp', { inputVal: val })}
           handleApplyLpAction={handleApplyLpAction}
           handleKeyPress={handleKeyPress}
         />
@@ -750,12 +776,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           session={session}
           commitSession={commitSession}
           nameDraft={activeModal.draft}
-          setNameDraft={(draft) =>
-            dispatch({
-              type: 'MODAL_UPDATE',
-              updater: (prev) => (prev?.kind === 'profile' ? { ...prev, draft } : prev),
-            })
-          }
+          setNameDraft={(draft) => patchActiveModal('profile', { draft })}
           recentNicknames={recentNicknames}
           savePlayerProfile={savePlayerProfile}
         />
@@ -768,12 +789,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           session={session}
           commitSession={commitSession}
           counterLabelDraft={activeModal.draft}
-          setCounterLabelDraft={(draft) =>
-            dispatch({
-              type: 'MODAL_UPDATE',
-              updater: (prev) => (prev?.kind === 'counter' ? { ...prev, draft } : prev),
-            })
-          }
+          setCounterLabelDraft={(draft) => patchActiveModal('counter', { draft })}
           handleAdjustCounter={handleAdjustCounter}
           audio={audio}
           audioEngineRef={audioEngineRef}
@@ -783,12 +799,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       {activeModal?.kind === 'start' && (
         <DuelStartModal
           startFlow={activeModal.flow}
-          onChange={(flow) =>
-            dispatch({
-              type: 'MODAL_UPDATE',
-              updater: (prev) => (prev?.kind === 'start' ? { ...prev, flow } : prev),
-            })
-          }
+          onChange={(flow) => patchActiveModal('start', { flow })}
           onClose={closeModal}
           session={session}
           runStartDuelToss={runStartDuelToss}

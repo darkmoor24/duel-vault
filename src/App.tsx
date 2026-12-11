@@ -14,6 +14,46 @@ import { usePwaShell } from './shell/usePwaShell';
 import { CollectionView } from './vault/CollectionView';
 import { DecksView } from './vault/DecksView';
 
+const ACTION_BANNER_TONES = {
+  emerald: {
+    banner: 'bg-emerald-950/90 border-emerald-700/60 text-emerald-200',
+    button: 'bg-emerald-600',
+  },
+  rose: {
+    banner: 'bg-rose-950/90 border-rose-700/60 text-rose-200',
+    button: 'bg-rose-600',
+  },
+} as const;
+
+// Banner de estado con un botón de acción (actualizar / recargar).
+function ActionBanner({
+  tone,
+  message,
+  actionLabel,
+  onAction,
+}: {
+  tone: keyof typeof ACTION_BANNER_TONES;
+  message: string;
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  const classes = ACTION_BANNER_TONES[tone];
+  return (
+    <div
+      className={`${classes.banner} border-b px-3 py-2 text-xs flex items-center justify-between`}
+    >
+      <span>{message}</span>
+      <button
+        type="button"
+        onClick={onAction}
+        className={`px-2.5 py-1 rounded ${classes.button} text-white font-semibold`}
+      >
+        {actionLabel}
+      </button>
+    </div>
+  );
+}
+
 export function App() {
   const shell = usePwaShell('duel');
   const [syncVersion, setSyncVersion] = useState(0);
@@ -74,28 +114,20 @@ export function App() {
             </div>
           )}
           {shell.updateAvailable && (
-            <div className="bg-emerald-950/90 border-b border-emerald-700/60 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between">
-              <span>Nueva versión lista para instalar.</span>
-              <button
-                type="button"
-                onClick={shell.applySwUpdate}
-                className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
-              >
-                Actualizar
-              </button>
-            </div>
+            <ActionBanner
+              tone="emerald"
+              message="Nueva versión lista para instalar."
+              actionLabel="Actualizar"
+              onAction={shell.applySwUpdate}
+            />
           )}
           {shell.dbNeedsReload && (
-            <div className="bg-rose-950/90 border-b border-rose-700/60 px-3 py-2 text-xs text-rose-200 flex items-center justify-between">
-              <span>Base de datos actualizada en otra pestaña.</span>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold"
-              >
-                Recargar
-              </button>
-            </div>
+            <ActionBanner
+              tone="rose"
+              message="Base de datos actualizada en otra pestaña."
+              actionLabel="Recargar"
+              onAction={() => window.location.reload()}
+            />
           )}
         </div>
       )}

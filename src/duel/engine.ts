@@ -72,10 +72,11 @@ function clonePlayers(players: [DuelPlayerState, DuelPlayerState]): [DuelPlayerS
   return [{ ...players[0] }, { ...players[1] }];
 }
 
-export function applyDamage(
+function applyLpChange(
   state: DuelSessionState,
   player: 0 | 1,
   amount: number,
+  type: 'damage' | 'heal',
   now = Date.now(),
 ): DuelSessionState {
   const cleanAmt = Math.min(MAX_LP_INPUT, Math.max(0, Math.trunc(amount)));
@@ -83,7 +84,7 @@ export function applyDamage(
 
   const before: [number, number] = [state.players[0].lp, state.players[1].lp];
   const players = clonePlayers(state.players);
-  players[player].lp = clampLp(players[player].lp - cleanAmt);
+  players[player].lp = clampLp(players[player].lp + (type === 'damage' ? -cleanAmt : cleanAmt));
   const after: [number, number] = [players[0].lp, players[1].lp];
 
   if (before[0] === after[0] && before[1] === after[1]) return state;
@@ -93,7 +94,7 @@ export function applyDamage(
     players,
     history: appendHistory(state.history, {
       id: generateId(),
-      type: 'damage',
+      type,
       player,
       before,
       after,
@@ -104,36 +105,22 @@ export function applyDamage(
   };
 }
 
+export function applyDamage(
+  state: DuelSessionState,
+  player: 0 | 1,
+  amount: number,
+  now = Date.now(),
+): DuelSessionState {
+  return applyLpChange(state, player, amount, 'damage', now);
+}
+
 export function applyHeal(
   state: DuelSessionState,
   player: 0 | 1,
   amount: number,
   now = Date.now(),
 ): DuelSessionState {
-  const cleanAmt = Math.min(MAX_LP_INPUT, Math.max(0, Math.trunc(amount)));
-  if (cleanAmt <= 0) return state;
-
-  const before: [number, number] = [state.players[0].lp, state.players[1].lp];
-  const players = clonePlayers(state.players);
-  players[player].lp = clampLp(players[player].lp + cleanAmt);
-  const after: [number, number] = [players[0].lp, players[1].lp];
-
-  if (before[0] === after[0] && before[1] === after[1]) return state;
-
-  return {
-    ...state,
-    players,
-    history: appendHistory(state.history, {
-      id: generateId(),
-      type: 'heal',
-      player,
-      before,
-      after,
-      turnNumber: state.turn.number,
-      phase: state.turn.phase,
-      timestamp: now,
-    }),
-  };
+  return applyLpChange(state, player, amount, 'heal', now);
 }
 
 export function applyHalve(
@@ -168,33 +155,7 @@ export function applyHalve(
   };
 }
 
-export function applyReset(state: DuelSessionState, now = Date.now()): DuelSessionState {
-  const before: [number, number] = [state.players[0].lp, state.players[1].lp];
-  const players = clonePlayers(state.players);
-  players[0].lp = 8000;
-  players[1].lp = 8000;
-  players[0].counter = 0;
-  players[1].counter = 0;
-  const after: [number, number] = [8000, 8000];
-
-  return {
-    ...state,
-    players,
-    turn: { number: 1, activePlayer: 0, phase: 'DP' },
-    history: appendHistory(state.history, {
-      id: generateId(),
-      type: 'reset',
-      player: 'both',
-      before,
-      after,
-      turnNumber: state.turn.number,
-      phase: state.turn.phase,
-      timestamp: now,
-    }),
-  };
-}
-
-export function startNewDuel(
+function resetDuelState(
   state: DuelSessionState,
   starter: 0 | 1,
   now = Date.now(),
@@ -224,6 +185,18 @@ export function startNewDuel(
   };
 }
 
+export function applyReset(state: DuelSessionState, now = Date.now()): DuelSessionState {
+  return resetDuelState(state, 0, now);
+}
+
+export function startNewDuel(
+  state: DuelSessionState,
+  starter: 0 | 1,
+  now = Date.now(),
+): DuelSessionState {
+  return resetDuelState(state, starter, now);
+}
+
 export function undoLastAction(state: DuelSessionState): DuelSessionState {
   if (state.history.length === 0) return state;
   const last = state.history[state.history.length - 1]!;
@@ -237,14 +210,40 @@ export function undoLastAction(state: DuelSessionState): DuelSessionState {
   };
 }
 
+/** Clones the players tuple, mutates one player in place, returns the new session. */
+function updatePlayer(
+  state: DuelSessionState,
+  player: 0 | 1,
+  mutate: (p: DuelPlayerState) => void,
+): DuelSessionState {
+  const players = clonePlayers(state.players);
+  mutate(players[player]);
+  return { ...state, players };
+}
+
+/** Sets a trimmed text field, or removes it when the trimmed value is empty. */
+function applyTrimmedText(
+  playerState: DuelPlayerState,
+  key: 'name' | 'counterLabel',
+  value: string,
+  maxLen: number,
+): void {
+  const trimmed = value.trim().slice(0, maxLen);
+  if (trimmed) {
+    playerState[key] = trimmed;
+  } else {
+    delete playerState[key];
+  }
+}
+
 export function setPlayerBarColor(
   state: DuelSessionState,
   player: 0 | 1,
   color: string,
 ): DuelSessionState {
-  const players = clonePlayers(state.players);
-  players[player].barColor = color;
-  return { ...state, players };
+  return updatePlayer(state, player, (p) => {
+    p.barColor = color;
+  });
 }
 
 export function setPlayerName(
@@ -252,14 +251,7 @@ export function setPlayerName(
   player: 0 | 1,
   name: string,
 ): DuelSessionState {
-  const players = clonePlayers(state.players);
-  const trimmed = name.trim().slice(0, 20);
-  if (trimmed) {
-    players[player].name = trimmed;
-  } else {
-    delete players[player].name;
-  }
-  return { ...state, players };
+  return updatePlayer(state, player, (p) => applyTrimmedText(p, 'name', name, 20));
 }
 
 export function adjustPlayerCounter(
@@ -267,17 +259,16 @@ export function adjustPlayerCounter(
   player: 0 | 1,
   delta: number,
 ): DuelSessionState {
-  const players = clonePlayers(state.players);
-  const curr = Number.isFinite(players[player].counter) ? Number(players[player].counter) : 0;
-  const next = Math.max(0, Math.min(MAX_PLAYER_COUNTER, Math.trunc(curr + delta)));
-  players[player].counter = next;
-  return { ...state, players };
+  return updatePlayer(state, player, (p) => {
+    const curr = Number.isFinite(p.counter) ? Number(p.counter) : 0;
+    p.counter = Math.max(0, Math.min(MAX_PLAYER_COUNTER, Math.trunc(curr + delta)));
+  });
 }
 
 export function resetPlayerCounter(state: DuelSessionState, player: 0 | 1): DuelSessionState {
-  const players = clonePlayers(state.players);
-  players[player].counter = 0;
-  return { ...state, players };
+  return updatePlayer(state, player, (p) => {
+    p.counter = 0;
+  });
 }
 
 export function setPlayerCounterLabel(
@@ -285,14 +276,7 @@ export function setPlayerCounterLabel(
   player: 0 | 1,
   label: string,
 ): DuelSessionState {
-  const players = clonePlayers(state.players);
-  const trimmed = label.trim().slice(0, 16);
-  if (trimmed) {
-    players[player].counterLabel = trimmed;
-  } else {
-    delete players[player].counterLabel;
-  }
-  return { ...state, players };
+  return updatePlayer(state, player, (p) => applyTrimmedText(p, 'counterLabel', label, 16));
 }
 
 export function setPhase(state: DuelSessionState, phase: DuelPhase): DuelSessionState {
@@ -374,6 +358,24 @@ export function setTimerEnabled(
   return { ...timer, enabled };
 }
 
+function parseStoredPlayer(raw: unknown, fallback: DuelPlayerState): DuelPlayerState {
+  const p = (raw ?? {}) as Partial<DuelPlayerState>;
+  return {
+    lp: clampLp(p.lp ?? 8000),
+    barColor: p.barColor || fallback.barColor,
+    ...(typeof p.name === 'string' && p.name.trim()
+      ? { name: p.name.trim().slice(0, 20) }
+      : {}),
+    counter: Math.max(
+      0,
+      Math.min(MAX_PLAYER_COUNTER, Math.trunc(Number(p.counter) || 0)),
+    ),
+    ...(typeof p.counterLabel === 'string' && p.counterLabel.trim()
+      ? { counterLabel: p.counterLabel.trim().slice(0, 16) }
+      : {}),
+  };
+}
+
 export function loadDuelSessionFastSync(): DuelSessionState {
   const base = defaultDuelSession();
   if (typeof globalThis.localStorage === 'undefined') return base;
@@ -384,36 +386,8 @@ export function loadDuelSessionFastSync(): DuelSessionState {
       if (Array.isArray(parsed.players) && parsed.players.length === 2) {
         return {
           players: [
-            {
-              lp: clampLp(parsed.players[0]?.lp ?? 8000),
-              barColor: parsed.players[0]?.barColor || base.players[0].barColor,
-              ...(typeof parsed.players[0]?.name === 'string' && parsed.players[0].name.trim()
-                ? { name: parsed.players[0].name.trim().slice(0, 20) }
-                : {}),
-              counter: Math.max(
-                0,
-                Math.min(MAX_PLAYER_COUNTER, Math.trunc(Number(parsed.players[0]?.counter) || 0)),
-              ),
-              ...(typeof parsed.players[0]?.counterLabel === 'string' &&
-              parsed.players[0].counterLabel.trim()
-                ? { counterLabel: parsed.players[0].counterLabel.trim().slice(0, 16) }
-                : {}),
-            },
-            {
-              lp: clampLp(parsed.players[1]?.lp ?? 8000),
-              barColor: parsed.players[1]?.barColor || base.players[1].barColor,
-              ...(typeof parsed.players[1]?.name === 'string' && parsed.players[1].name.trim()
-                ? { name: parsed.players[1].name.trim().slice(0, 20) }
-                : {}),
-              counter: Math.max(
-                0,
-                Math.min(MAX_PLAYER_COUNTER, Math.trunc(Number(parsed.players[1]?.counter) || 0)),
-              ),
-              ...(typeof parsed.players[1]?.counterLabel === 'string' &&
-              parsed.players[1].counterLabel.trim()
-                ? { counterLabel: parsed.players[1].counterLabel.trim().slice(0, 16) }
-                : {}),
-            },
+            parseStoredPlayer(parsed.players[0], base.players[0]),
+            parseStoredPlayer(parsed.players[1], base.players[1]),
           ],
           turn: parsed.turn ?? base.turn,
           history: Array.isArray(parsed.history) ? parsed.history.slice(-MAX_HISTORY_ENTRIES) : [],

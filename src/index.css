@@ -1031,3 +1031,134 @@ button,
     animation: none;
   }
 }
+
+/* Refactor v2: clases extraídas de estilos inline */
+/* Reglas volcadas desde .refactor-css/duel.css y .refactor-css/scanner.css
+   (2026-12-10). Los valores que se calculan en runtime llegan como CSS
+   custom properties desde los componentes (style={{ '--x': ... }}); las
+   declaraciones de propiedades viven aquí. No duplicar ni reordenar sin
+   revisar la especificidad: la regla .coin-drag-rig.drag-no-transition /
+   .dice-cube-3d.drag-no-transition lleva la clase doblada a propósito para
+   ganar a .coin-drag-rig / .dice-cube-3d sin depender del orden. */
+
+/* --- Área duel: duelPrimitives.tsx (Coin3DView) -------------------------- */
+/* Edge layer depth: --coin-edge-z is set per layer from COIN_EDGE_SLICES. */
+.coin-edge-z {
+  transform: translateZ(var(--coin-edge-z, 0px));
+}
+
+/* --- Área duel: DuelPlayerModals.tsx (palette swatch) -------------------- */
+/* --swatch-color is the palette hex for that button. */
+.palette-swatch {
+  background-color: var(--swatch-color);
+}
+.palette-swatch-selected {
+  box-shadow: 0 0 14px var(--swatch-color);
+}
+
+/* --- Área duel: DuelPlayerModals.tsx (LP modal) -------------------------- */
+/* --p-color is inherited from the modal drawer (style={{ '--p-color': barColor }}). */
+.lp-modal-player-dot {
+  background-color: var(--p-color);
+  box-shadow: 0 0 10px var(--p-color);
+}
+/* Replaces the former inline borderColor `${barColor}66` (hex + 40% alpha). */
+.lp-modal-readout {
+  border-color: color-mix(in srgb, var(--p-color) 40%, transparent);
+}
+
+/* --- Área duel: CombatVfxOverlay.tsx (damage shards) --------------------- */
+/* --shard-top/--shard-left/--shard-size/--shard-delay come from SHARD_LAYOUTS;
+   --shard-x/--shard-rot are already consumed by the shard-fall keyframes. */
+.vfx-shard {
+  top: var(--shard-top);
+  left: var(--shard-left);
+  width: var(--shard-size);
+  height: var(--shard-size);
+  animation-delay: var(--shard-delay);
+}
+
+/* --- Área duel: CombatVfxOverlay.tsx (heal beams) ------------------------ */
+.vfx-heal-beam {
+  left: var(--heal-beam-left);
+  animation-delay: var(--heal-beam-delay);
+}
+
+/* --- Área duel: CombatVfxOverlay.tsx (heal crosses) ---------------------- */
+/* --heal-cross-left/--heal-cross-bottom/--heal-cross-delay come from CROSS_LAYOUTS. */
+.vfx-heal-cross {
+  left: var(--heal-cross-left);
+  bottom: var(--heal-cross-bottom);
+  animation-delay: var(--heal-cross-delay);
+}
+
+/* --- Área duel: PlayerStage.tsx (HP bar) --------------------------------- */
+.hp-bar-trail {
+  width: var(--hp-trail-width);
+}
+.hp-bar-fill-width {
+  width: var(--hp-fill-width);
+}
+
+/* --- Área duel: DuelSimpleModals.tsx (coin drag rig) --------------------- */
+.coin-drag-transform {
+  transform: translate3d(var(--drag-x), var(--drag-y), 0)
+    rotateX(var(--drag-rot-x)) rotateY(var(--drag-rot-y));
+}
+
+/* --- Área duel: DuelSimpleModals.tsx (dice drag rig) --------------------- */
+.dice-drag-transform {
+  transform: translate3d(var(--drag-x), var(--drag-y), 0);
+}
+
+/* --- Área duel: DuelSimpleModals.tsx (dice cube) ------------------------- */
+/* --cube-face-rot holds a full transform list, e.g. 'rotateX(0deg) rotateY(0deg)'. */
+.dice-cube-transform {
+  transform: rotateX(var(--cube-rot-x)) rotateY(var(--cube-rot-y)) var(--cube-face-rot);
+}
+
+/* --- Área duel: DuelSimpleModals.tsx (disable transitions while dragging) - */
+/* Replaces the former inline `transition: dragging ? 'none' : undefined`.
+   The doubled class raises specificity above .coin-drag-rig / .dice-cube-3d
+   so it wins regardless of rule order in index.css. */
+.coin-drag-rig.drag-no-transition,
+.dice-cube-3d.drag-no-transition {
+  transition: none;
+}
+
+/* --- Área scanner: CardScannerModal.tsx (flash de captura) --------------- */
+/* Flash de captura (efecto de obturador): misma duración (0.35s) y curva
+   (ease-out, forwards) que el <style> inline original. */
+@keyframes scanner-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.scanner-flash {
+  animation: scanner-flash 0.35s ease-out forwards;
+}
+
+/* --- Área scanner: CardScannerModal.tsx (marco guía poligonal) ----------- */
+/* Polígono del marco guía: arrastrable (el cuerpo mueve el marco entero).
+   El <svg> padre tiene pointer-events-none; el polígono lo reactiva solo
+   con la cámara encendida. */
+.scanner-frame-polygon {
+  pointer-events: all;
+  cursor: grab;
+  touch-action: none;
+}
+
+.scanner-frame-polygon--off {
+  pointer-events: none;
+}
+
+/* Vértices (esquinas) del marco: la posición se calcula en runtime y llega
+   por custom properties (--corner-x / --corner-y, en %). */
+.scanner-corner {
+  left: var(--corner-x);
+  top: var(--corner-y);
+}

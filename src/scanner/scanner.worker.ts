@@ -118,55 +118,54 @@ self.onmessage = async (
       self.postMessage({ id, ok: true, ocrAvailable: true });
       return;
     }
-    if (type === 'recognize' && title) {
-      await ensureReady();
-      const inputData = new Float32Array(title.buffer);
-      const inputTensor = new ort.Tensor('float32', inputData, [
-        1,
-        3,
-        title.height,
-        title.width,
-      ]);
-      let outputs: ort.InferenceSession.OnnxValueMapType | null = null;
-      try {
-        // El modelo PaddleOCR llama a su entrada 'x', no 'input': pasar
-        // { input: ... } hace que run falle con "input 'x' is missing in
-        // 'feeds'" y el OCR devuelva vacío siempre. Se lee el nombre de
-        // la sesión para que valga con cualquier variante del modelo.
-        const inputName = session!.inputNames[0] ?? 'x';
-        outputs = await session!.run({ [inputName]: inputTensor });
-        const firstKey = Object.keys(outputs)[0];
-        if (!firstKey) throw new Error('El modelo OCR no devolvió salidas.');
-        const out = outputs[firstKey]!;
-        const logits = out.data as Float32Array;
-        const dims = out.dims as number[];
-        // Salida esperada [1, seqLen, numClasses]; si viniera transpuesta
-        // ([1, numClasses, seqLen]) el CTC greedy no sería válido: fallar
-        // claro en vez de devolver texto basura.
-        const seqLen = dims[1] ?? 0;
-        const numClasses = dims[2] ?? 0;
-        if (dims.length !== 3 || dims[0] !== 1 || seqLen === 0 || numClasses === 0) {
-          throw new Error(
-            `Formato de salida OCR inesperado: [${dims.join(', ')}]. Se esperaba [1, seqLen, numClasses].`,
-          );
-        }
-        // numClasses debe ser len(dict) + 1 (blank): 187 para latin v3.
-        // Si el .onnx local es de otra versión (p. ej. v5, 504 clases),
-        // el dict no corresponde: fallar claro en vez de devolver basura.
-        if (numClasses !== dict!.length + 1) {
-          throw new Error(
-            `El modelo OCR devuelve ${numClasses} clases pero latin_dict.txt tiene ${dict!.length - 1} caracteres (+1 espacio). ` +
-              'Usa el .onnx y el dict de la misma versión (latin v3: 187 clases).',
-          );
-        }
-        const text = ctcGreedyDecode(logits, seqLen, numClasses, dict!);
-        self.postMessage({ id, ok: true, text });
-      } finally {
-        inputTensor.dispose();
-        if (outputs) {
-          for (const v of Object.values(outputs)) {
-            (v as ort.Tensor).dispose?.();
-          }
+    if (type !== 'recognize' || !title) return;
+    await ensureReady();
+    const inputData = new Float32Array(title.buffer);
+    const inputTensor = new ort.Tensor('float32', inputData, [
+      1,
+      3,
+      title.height,
+      title.width,
+    ]);
+    let outputs: ort.InferenceSession.OnnxValueMapType | null = null;
+    try {
+      // El modelo PaddleOCR llama a su entrada 'x', no 'input': pasar
+      // { input: ... } hace que run falle con "input 'x' is missing in
+      // 'feeds'" y el OCR devuelva vacío siempre. Se lee el nombre de
+      // la sesión para que valga con cualquier variante del modelo.
+      const inputName = session!.inputNames[0] ?? 'x';
+      outputs = await session!.run({ [inputName]: inputTensor });
+      const firstKey = Object.keys(outputs)[0];
+      if (!firstKey) throw new Error('El modelo OCR no devolvió salidas.');
+      const out = outputs[firstKey]!;
+      const logits = out.data as Float32Array;
+      const dims = out.dims as number[];
+      // Salida esperada [1, seqLen, numClasses]; si viniera transpuesta
+      // ([1, numClasses, seqLen]) el CTC greedy no sería válido: fallar
+      // claro en vez de devolver texto basura.
+      const seqLen = dims[1] ?? 0;
+      const numClasses = dims[2] ?? 0;
+      if (dims.length !== 3 || dims[0] !== 1 || seqLen === 0 || numClasses === 0) {
+        throw new Error(
+          `Formato de salida OCR inesperado: [${dims.join(', ')}]. Se esperaba [1, seqLen, numClasses].`,
+        );
+      }
+      // numClasses debe ser len(dict) + 1 (blank): 187 para latin v3.
+      // Si el .onnx local es de otra versión (p. ej. v5, 504 clases),
+      // el dict no corresponde: fallar claro en vez de devolver basura.
+      if (numClasses !== dict!.length + 1) {
+        throw new Error(
+          `El modelo OCR devuelve ${numClasses} clases pero latin_dict.txt tiene ${dict!.length - 1} caracteres (+1 espacio). ` +
+            'Usa el .onnx y el dict de la misma versión (latin v3: 187 clases).',
+        );
+      }
+      const text = ctcGreedyDecode(logits, seqLen, numClasses, dict!);
+      self.postMessage({ id, ok: true, text });
+    } finally {
+      inputTensor.dispose();
+      if (outputs) {
+        for (const v of Object.values(outputs)) {
+          (v as ort.Tensor).dispose?.();
         }
       }
     }

@@ -24,6 +24,32 @@ import {
   setFuzzyCache,
 } from './dbConnection';
 
+/** Blob -> bytes (para meter binarios en el ZIP). */
+async function blobToBytes(blob: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+/** Bytes de un archivo del ZIP -> Blob con su MIME. */
+function blobFromBytes(data: Uint8Array, type: string): Blob {
+  return new Blob(
+    [data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer],
+    { type },
+  );
+}
+
+/** Archivo del ZIP o error si falta. */
+function requireArchiveFile(
+  archive: Map<string, Uint8Array>,
+  path: string,
+  kind: 'imagen' | 'audio',
+): Uint8Array {
+  const fileData = archive.get(path);
+  if (!fileData) {
+    throw new Error(`Falta archivo de ${kind} en respaldo: ${path}`);
+  }
+  return fileData;
+}
+
 export async function saveCustomAudioAsset(
   blob: Blob,
   fileName: string,
@@ -89,7 +115,7 @@ export async function prepareBackupZip(options: {
 
   for (const media of cardMediaRows) {
     const path = `media/${media.cardId}.jpg`;
-    const buf = new Uint8Array(await media.blob.arrayBuffer());
+    const buf = await blobToBytes(media.blob);
     entries.push({ name: path, data: buf });
     cardMediaMeta.push({
       cardId: media.cardId,
@@ -101,7 +127,7 @@ export async function prepareBackupZip(options: {
 
   for (const asset of mediaAssetsRows) {
     const path = `audio/${asset.id}.bin`;
-    const buf = new Uint8Array(await asset.blob.arrayBuffer());
+    const buf = await blobToBytes(asset.blob);
     entries.push({ name: path, data: buf });
     mediaAssetsMeta.push({
       id: asset.id,
@@ -132,9 +158,7 @@ export async function prepareBackupZip(options: {
   });
 
   const zipBytes = createStoreZip(entries);
-  const blob = new Blob([zipBytes.buffer.slice(zipBytes.byteOffset, zipBytes.byteOffset + zipBytes.byteLength) as ArrayBuffer], {
-    type: 'application/zip',
-  });
+  const blob = blobFromBytes(zipBytes, 'application/zip');
 
   if (options.recordTimestamp !== false) {
     const metaTx = db.transaction('app_state', 'readwrite');
@@ -275,16 +299,10 @@ export async function importBackupZip(zipBytes: Uint8Array): Promise<RestoreBack
 
   const restoredCardMedia: CardMediaRecord[] = [];
   for (const meta of manifest.cardMediaMeta) {
-    const fileData = archive.get(meta.path);
-    if (!fileData) {
-      throw new Error(`Falta archivo de imagen en respaldo: ${meta.path}`);
-    }
+    const fileData = requireArchiveFile(archive, meta.path, 'imagen');
     restoredCardMedia.push({
       cardId: meta.cardId,
-      blob: new Blob(
-        [fileData.buffer.slice(fileData.byteOffset, fileData.byteOffset + fileData.byteLength) as ArrayBuffer],
-        { type: 'image/jpeg' },
-      ),
+      blob: blobFromBytes(fileData, 'image/jpeg'),
       mimeType: 'image/jpeg',
       updatedAt: meta.updatedAt,
     });
@@ -292,14 +310,8 @@ export async function importBackupZip(zipBytes: Uint8Array): Promise<RestoreBack
 
   const restoredMediaAssets: MediaAssetRecord[] = [];
   for (const meta of manifest.mediaAssetsMeta) {
-    const fileData = archive.get(meta.path);
-    if (!fileData) {
-      throw new Error(`Falta archivo de audio en respaldo: ${meta.path}`);
-    }
-    const blob = new Blob(
-      [fileData.buffer.slice(fileData.byteOffset, fileData.byteOffset + fileData.byteLength) as ArrayBuffer],
-      { type: meta.mimeType },
-    );
+    const fileData = requireArchiveFile(archive, meta.path, 'audio');
+    const blob = blobFromBytes(fileData, meta.mimeType);
     if (blob.size > MAX_CUSTOM_AUDIO_BYTES) {
       throw new Error(`Audio en respaldo supera el límite de 5 MB (${meta.fileName}).`);
     }

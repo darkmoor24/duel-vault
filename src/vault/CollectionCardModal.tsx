@@ -8,6 +8,32 @@ import {
 import { BINDER_LOCATION, type DefaultCardZone } from '../core/types';
 import { CameraIcon } from '../shell/Icons';
 import { CardThumb } from './CardThumb';
+import { ModalOverlay, QtySelector } from './vaultShared';
+
+interface LocationSelectProps {
+  value: string;
+  onChange: (loc: string) => void;
+  deckOptions: Array<{ id: string; name: string }>;
+  className: string;
+}
+
+/** Selector de ubicación (Carpeta o un mazo) para mover copias físicas. */
+function LocationSelect({ value, onChange, deckOptions, className }: LocationSelectProps) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-xs ${className}`}
+    >
+      <option value={BINDER_LOCATION}>Carpeta</option>
+      {deckOptions.map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 export interface CollectionCardModalProps {
   editingId: string | null;
@@ -67,11 +93,9 @@ export function CollectionCardModal({
   onDeleted,
 }: CollectionCardModalProps) {
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalOverlay
+      className="bg-black/80 items-end sm:items-center p-0 sm:p-4"
+      onClose={onClose}
     >
       <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-zinc-900 border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-3.5 safe-pb text-xs">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
@@ -152,19 +176,11 @@ export function CollectionCardModal({
         {!editingId && (
           <div className="flex items-center justify-between bg-zinc-950/70 border border-zinc-800 rounded-xl p-2.5">
             <span className="font-semibold text-zinc-300">Copias físicas en Carpeta:</span>
-            <div className="flex gap-1.5">
-              {[0, 1, 2, 3].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setInitialCopies(n)}
-                  className={`w-8 h-8 rounded-lg font-bold ${
-                    initialCopies === n ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-800'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
+            <QtySelector
+              options={[0, 1, 2, 3]}
+              value={initialCopies}
+              onSelect={setInitialCopies}
+            />
           </div>
         )}
 
@@ -205,31 +221,19 @@ export function CollectionCardModal({
 
             {detailSummary.totalCopies > 0 && (
               <div className="grid grid-cols-12 gap-1.5 pt-1 items-center">
-                <select
+                <LocationSelect
                   value={moveFrom}
-                  onChange={(e) => setMoveFrom(e.target.value)}
-                  className="col-span-5 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-xs"
-                >
-                  <option value={BINDER_LOCATION}>Carpeta</option>
-                  {deckOptions.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setMoveFrom}
+                  deckOptions={deckOptions}
+                  className="col-span-5"
+                />
                 <span className="col-span-1 text-center text-zinc-400">→</span>
-                <select
+                <LocationSelect
                   value={moveTo}
-                  onChange={(e) => setMoveTo(e.target.value)}
-                  className="col-span-4 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-xs"
-                >
-                  <option value={BINDER_LOCATION}>Carpeta</option>
-                  {deckOptions.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setMoveTo}
+                  deckOptions={deckOptions}
+                  className="col-span-4"
+                />
                 <button
                   onClick={async () => {
                     await movePhysicalCopies(editingId, moveFrom, moveTo, 1);
@@ -293,6 +297,6 @@ export function CollectionCardModal({
           </div>
         )}
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

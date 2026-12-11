@@ -231,6 +231,102 @@ export async function bumpChangesInTx(store: {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Helpers compartidos por dbCards / dbDecks / dbBackup (solo IDB).    */
+/* ------------------------------------------------------------------ */
+
+/** Cursor IDB mínimo que usan los helpers: borrar o actualizar en bucle. */
+interface IndexCursor {
+  readonly value: unknown;
+  delete(): Promise<void>;
+  update(value: unknown): Promise<unknown>;
+  continue(): Promise<IndexCursor | null>;
+}
+
+/** Índice IDB en modo lectura/escritura: los helpers solo usan openCursor. */
+interface AnyReadWriteIndex {
+  openCursor(query?: IDBValidKey | IDBKeyRange | null): Promise<IndexCursor | null>;
+}
+
+/** Borra todos los registros que casan con `key` en el índice dado. */
+export async function deleteAllByIndex(index: AnyReadWriteIndex, key: IDBValidKey): Promise<void> {
+  let cursor = await index.openCursor(key);
+  while (cursor) {
+    await cursor.delete();
+    cursor = await cursor.continue();
+  }
+}
+
+/** Aplica `update` a todos los registros que casan con `key` en el índice dado. */
+export async function updateAllByIndex<T>(
+  index: AnyReadWriteIndex,
+  key: IDBValidKey,
+  update: (value: T) => T,
+): Promise<void> {
+  let cursor = await index.openCursor(key);
+  while (cursor) {
+    await cursor.update(update(cursor.value as T));
+    cursor = await cursor.continue();
+  }
+}
+
+type StoreGetter<T> = { get(id: string): Promise<T | undefined> };
+
+/** Devuelve el mazo o lanza con `message` si no existe. */
+export async function assertDeckExists(
+  decksStore: StoreGetter<DeckRecord>,
+  deckId: string,
+  message = 'El mazo no existe.',
+): Promise<DeckRecord> {
+  const deck = await decksStore.get(deckId);
+  if (!deck) throw new Error(message);
+  return deck;
+}
+
+/** Devuelve la carta o lanza con `message` si no existe. */
+export async function assertCardExists(
+  cardsStore: StoreGetter<CardRecord>,
+  cardId: string,
+  message = 'La carta no existe.',
+): Promise<CardRecord> {
+  const card = await cardsStore.get(cardId);
+  if (!card) throw new Error(message);
+  return card;
+}
+
+/** Valida que `value` sea entero >= `min`, o lanza con `message`. */
+export function assertIntegerAtLeast(value: number, min: number, message: string): void {
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(message);
+  }
+}
+
+/** Devuelve el valor asociado a `key`, creándolo con `create` si no existe. */
+export function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
+  let value = map.get(key);
+  if (value === undefined) {
+    value = create();
+    map.set(key, value);
+  }
+  return value;
+}
+
+/** Mueve las primeras `count` copias de `copies` a `toDeckId` (misma tx). */
+export async function moveCopiesTo(
+  copiesStore: { put(value: PhysicalCopyRecord): Promise<unknown> },
+  copies: PhysicalCopyRecord[],
+  count: number,
+  toDeckId: string,
+  now: number,
+): Promise<void> {
+  for (let k = 0; k < count; k++) {
+    const copy = copies[k];
+    if (copy) {
+      await copiesStore.put({ ...copy, locationDeckId: toDeckId, updatedAt: now });
+    }
+  }
+}
+
 export async function getAppState<K extends AppStateEntry['key']>(
   key: K,
 ): Promise<Extract<AppStateEntry, { key: K }> | null> {
@@ -247,20 +343,58 @@ export async function setAppState(entry: AppStateEntry): Promise<void> {
   }
 }
 
+type AppStateStoreRW = {
+  get(key: string): Promise<AppStateEntry | undefined>;
+  put(value: AppStateEntry): Promise<unknown>;
+};
+
+function parseV1State(raw: string | null): { lp?: unknown; colors?: unknown } | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as { lp?: unknown; colors?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+/** Migra la sesión v1 (LP + colores) si hay datos y aún no hay sesión guardada.
+ *  Solo awaits IDB: seguro dentro de la transacción activa. */
+async function migrateV1SessionInTx(
+  store: AppStateStoreRW,
+  parsedV1: { lp?: unknown; colors?: unknown } | null,
+): Promise<boolean> {
+  if (!parsedV1 || !Array.isArray(parsedV1.lp) || parsedV1.lp.length !== 2) return false;
+  const existingSession = await store.get('duel_session');
+  if (existingSession) return false;
+
+  const clampLp = (v: unknown, fallback: number): number => {
+    const n = typeof v === 'number' ? Math.trunc(v) : Number.NaN;
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    return Math.min(MAX_LP, n);
+  };
+  const validColor = (c: unknown, fallback: string): string =>
+    typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
+
+  const base = defaultDuelSession();
+  const colors = Array.isArray(parsedV1.colors) ? parsedV1.colors : [];
+  base.players[0] = {
+    lp: clampLp(parsedV1.lp[0], 8000),
+    barColor: validColor(colors[0], base.players[0].barColor),
+  };
+  base.players[1] = {
+    lp: clampLp(parsedV1.lp[1], 8000),
+    barColor: validColor(colors[1], base.players[1].barColor),
+  };
+  await store.put({ key: 'duel_session', value: base, updatedAt: Date.now() });
+  return true;
+}
+
 export async function migrateFromV1LocalStorage(): Promise<{ migrated: boolean }> {
   const db = await getDb();
   const raw = typeof globalThis.localStorage !== 'undefined'
     ? globalThis.localStorage.getItem('duel-state')
     : null;
-
-  let parsedV1: { lp?: unknown; colors?: unknown } | null = null;
-  if (raw) {
-    try {
-      parsedV1 = JSON.parse(raw) as { lp?: unknown; colors?: unknown };
-    } catch {
-      parsedV1 = null;
-    }
-  }
+  const parsedV1 = parseV1State(raw);
 
   const tx = db.transaction('app_state', 'readwrite');
   const metaEntry = await tx.store.get('meta');
@@ -270,32 +404,7 @@ export async function migrateFromV1LocalStorage(): Promise<{ migrated: boolean }
     return { migrated: false };
   }
 
-  let migratedSession = false;
-  if (parsedV1 && Array.isArray(parsedV1.lp) && parsedV1.lp.length === 2) {
-    const existingSession = await tx.store.get('duel_session');
-    if (!existingSession) {
-      const base = defaultDuelSession();
-      const clampLp = (v: unknown, fallback: number): number => {
-        const n = typeof v === 'number' ? Math.trunc(v) : Number.NaN;
-        if (!Number.isFinite(n) || n < 0) return fallback;
-        return Math.min(MAX_LP, n);
-      };
-      const validColor = (c: unknown, fallback: string): string =>
-        typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
-
-      const colors = Array.isArray(parsedV1.colors) ? parsedV1.colors : [];
-      base.players[0] = {
-        lp: clampLp(parsedV1.lp[0], 8000),
-        barColor: validColor(colors[0], base.players[0].barColor),
-      };
-      base.players[1] = {
-        lp: clampLp(parsedV1.lp[1], 8000),
-        barColor: validColor(colors[1], base.players[1].barColor),
-      };
-      await tx.store.put({ key: 'duel_session', value: base, updatedAt: Date.now() });
-      migratedSession = true;
-    }
-  }
+  const migratedSession = await migrateV1SessionInTx(tx.store, parsedV1);
 
   await tx.store.put({
     key: 'meta',

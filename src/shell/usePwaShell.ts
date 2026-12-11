@@ -5,6 +5,16 @@ import { onDbVersionChange } from '../core/db';
 export type ShellTab = 'duel' | 'decks' | 'collection';
 export type WakeLockStatus = 'idle' | 'active' | 'unsupported' | 'denied';
 
+interface ShellHistoryState {
+  tab?: ShellTab;
+  modal?: string | null;
+}
+
+// El estado de history solo lleva la pestaña y el modal abierto (si hay).
+function asShellState(state: unknown): ShellHistoryState | null {
+  return state as ShellHistoryState | null;
+}
+
 export function usePwaShell(defaultTab: ShellTab = 'duel') {
   const [activeTab, setActiveTabState] = useState<ShellTab>(defaultTab);
   const [settingsOpen, setSettingsOpenState] = useState(false);
@@ -29,9 +39,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   useEffect(() => {
     const unsub = onDbVersionChange(() => setDbNeedsReload(true));
-    return () => {
-      unsub();
-    };
+    return unsub;
   }, []);
 
   useEffect(() => {
@@ -48,7 +56,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   const navigateTab = useCallback(
     (tab: ShellTab) => {
-      const st = window.history.state as { modal?: string | null } | null;
+      const st = asShellState(window.history.state);
       setDrawerOpenState(false);
       if (tab === activeTab) {
         if (st?.modal === 'drawer') {
@@ -67,7 +75,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
   );
 
   const openDrawer = useCallback(() => {
-    const st = window.history.state as { modal?: string | null } | null;
+    const st = asShellState(window.history.state);
     if (st?.modal !== 'drawer') {
       window.history.pushState({ tab: activeTab, modal: 'drawer' }, '');
     }
@@ -76,7 +84,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   const closeDrawer = useCallback(() => {
     setDrawerOpenState(false);
-    const st = window.history.state as { modal?: string | null } | null;
+    const st = asShellState(window.history.state);
     if (st?.modal === 'drawer') {
       window.history.back();
     }
@@ -84,7 +92,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   const openSettings = useCallback(() => {
     setDrawerOpenState(false);
-    const st = window.history.state as { modal?: string | null } | null;
+    const st = asShellState(window.history.state);
     if (st?.modal === 'drawer') {
       window.history.replaceState({ tab: activeTab, modal: 'settings' }, '');
     } else {
@@ -95,7 +103,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   const closeSettings = useCallback(() => {
     setSettingsOpenState(false);
-    const st = window.history.state as { modal?: string } | null;
+    const st = asShellState(window.history.state);
     if (st?.modal === 'settings') {
       window.history.back();
     }
@@ -103,7 +111,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   useEffect(() => {
     const onPopState = (ev: PopStateEvent) => {
-      const st = ev.state as { tab?: ShellTab; modal?: string | null } | null;
+      const st = asShellState(ev.state);
       if (settingsOpen) {
         setSettingsOpenState(false);
         return;
@@ -112,11 +120,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
         setDrawerOpenState(false);
         return;
       }
-      if (st?.tab) {
-        setActiveTabState(st.tab);
-      } else {
-        setActiveTabState('duel');
-      }
+      setActiveTabState(st?.tab ?? 'duel');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);

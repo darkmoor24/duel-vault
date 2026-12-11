@@ -2,18 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
+import { readUiScalePx } from './shell/uiScale';
 
-try {
-  const savedScale = globalThis.localStorage?.getItem('duel-vault-ui-scale-v1');
-  if (savedScale) {
-    const presetMap: Record<string, number> = { sm: 14, md: 16, lg: 18 };
-    const px = presetMap[savedScale] ?? Number(savedScale);
-    if (Number.isFinite(px) && px >= 12 && px <= 22) {
-      document.documentElement.style.fontSize = `${px}px`;
-    }
-  }
-} catch {
-  // Ignore storage errors
+const savedPx = readUiScalePx();
+if (savedPx !== null) {
+  document.documentElement.style.fontSize = `${savedPx}px`;
 }
 
 createRoot(document.getElementById('root')!).render(

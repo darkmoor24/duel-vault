@@ -18,14 +18,37 @@ export const HEAL_PRESETS = [
   { id: 'retro-up', label: 'Power-up 8-bit' },
 ] as const;
 
+const AUDIO_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
+  '.aac': 'audio/aac',
+};
+
 function inferAudioMime(file: File): string {
   if (file.type) return file.type;
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.mp3')) return 'audio/mpeg';
-  if (lower.endsWith('.wav')) return 'audio/wav';
-  if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
-  if (lower.endsWith('.aac')) return 'audio/aac';
+  for (const [ext, mime] of Object.entries(AUDIO_MIME_BY_EXT)) {
+    if (lower.endsWith(ext)) return mime;
+  }
   return '';
+}
+
+interface ToneOpts {
+  type: OscillatorType;
+  freq: number;
+  /** Optional exponential ramp target for the frequency. */
+  freqEnd?: number;
+  /** Absolute time the frequency ramp ends (defaults to `stop`). */
+  freqEndAt?: number;
+  /** Absolute start time. */
+  start: number;
+  /** Absolute stop time. */
+  stop: number;
+  gain: number;
+  /** Absolute time the gain reaches 0.001 (defaults to `stop`). */
+  gainEndAt?: number;
 }
 
 export class DuelAudioEngine {
@@ -143,6 +166,27 @@ export class DuelAudioEngine {
     return { ctx, blocked: (ctx.state as string) !== 'running' };
   }
 
+  /**
+   * Single oscillator + gain envelope tone. Every synth sound in this engine is
+   * one of these: a frequency (optionally ramped) and a gain that decays to
+   * silence, wired to the destination.
+   */
+  private tone(ctx: AudioContext, opts: ToneOpts): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = opts.type;
+    osc.frequency.setValueAtTime(opts.freq, opts.start);
+    if (opts.freqEnd !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(opts.freqEnd, opts.freqEndAt ?? opts.stop);
+    }
+    gain.gain.setValueAtTime(opts.gain, opts.start);
+    gain.gain.exponentialRampToValueAtTime(0.001, opts.gainEndAt ?? opts.stop);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(opts.start);
+    osc.stop(opts.stop);
+  }
+
   playDamage(settings: DuelAudioSettings): { usedCustom: boolean; blocked: boolean } {
     this.stopCustomSource();
     if (settings.muted) return { usedCustom: false, blocked: false };
@@ -180,17 +224,16 @@ export class DuelAudioEngine {
     try {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1040, now);
-      osc.frequency.exponentialRampToValueAtTime(1480, now + 0.045);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.065);
+      this.tone(ctx, {
+        type: 'sine',
+        freq: 1040,
+        freqEnd: 1480,
+        freqEndAt: now + 0.045,
+        start: now,
+        stop: now + 0.065,
+        gain: 0.08,
+        gainEndAt: now + 0.06,
+      });
     } catch {
       // Ignore
     }
@@ -205,29 +248,26 @@ export class DuelAudioEngine {
     try {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
-      const launch = ctx.createOscillator();
-      const launchGain = ctx.createGain();
-      launch.type = 'sine';
-      launch.frequency.setValueAtTime(1680, now);
-      launch.frequency.exponentialRampToValueAtTime(2840, now + 0.08);
-      launchGain.gain.setValueAtTime(0.11, now);
-      launchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      launch.connect(launchGain);
-      launchGain.connect(ctx.destination);
-      launch.start(now);
-      launch.stop(now + 0.15);
+      this.tone(ctx, {
+        type: 'sine',
+        freq: 1680,
+        freqEnd: 2840,
+        freqEndAt: now + 0.08,
+        start: now,
+        stop: now + 0.15,
+        gain: 0.11,
+        gainEndAt: now + 0.14,
+      });
 
       [0.32, 0.56, 0.88].forEach((offset, idx) => {
-        const ping = ctx.createOscillator();
-        const gain = ctx.createGain();
-        ping.type = 'triangle';
-        ping.frequency.setValueAtTime(idx === 2 ? 1560 : 2100 + idx * 140, now + offset);
-        gain.gain.setValueAtTime(idx === 2 ? 0.12 : 0.06, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + (idx === 2 ? 0.16 : 0.07));
-        ping.connect(gain);
-        gain.connect(ctx.destination);
-        ping.start(now + offset);
-        ping.stop(now + offset + (idx === 2 ? 0.17 : 0.08));
+        this.tone(ctx, {
+          type: 'triangle',
+          freq: idx === 2 ? 1560 : 2100 + idx * 140,
+          start: now + offset,
+          stop: now + offset + (idx === 2 ? 0.17 : 0.08),
+          gain: idx === 2 ? 0.12 : 0.06,
+          gainEndAt: now + offset + (idx === 2 ? 0.16 : 0.07),
+        });
       });
     } catch {
       // Ignore
@@ -242,17 +282,16 @@ export class DuelAudioEngine {
       const offsets = [0, 0.09, 0.2, 0.34, 0.52];
       const freqs = [620, 740, 560, 680, 480];
       offsets.forEach((offset, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freqs[idx] ?? 580, now + offset);
-        osc.frequency.exponentialRampToValueAtTime(260, now + offset + 0.04);
-        gain.gain.setValueAtTime(0.11 - idx * 0.014, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.045);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + offset);
-        osc.stop(now + offset + 0.05);
+        this.tone(ctx, {
+          type: 'triangle',
+          freq: freqs[idx] ?? 580,
+          freqEnd: 260,
+          freqEndAt: now + offset + 0.04,
+          start: now + offset,
+          stop: now + offset + 0.05,
+          gain: 0.11 - idx * 0.014,
+          gainEndAt: now + offset + 0.045,
+        });
       });
     } catch {
       // Ignore
@@ -265,16 +304,14 @@ export class DuelAudioEngine {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
       [660, 990].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.09);
-        gain.gain.setValueAtTime(0.09, now + idx * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.16);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.09);
-        osc.stop(now + idx * 0.09 + 0.17);
+        this.tone(ctx, {
+          type: 'sine',
+          freq,
+          start: now + idx * 0.09,
+          stop: now + idx * 0.09 + 0.17,
+          gain: 0.09,
+          gainEndAt: now + idx * 0.09 + 0.16,
+        });
       });
     } catch {
       // Ignore
@@ -286,22 +323,17 @@ export class DuelAudioEngine {
     try {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      if (delta >= 0) {
-        osc.frequency.setValueAtTime(880, now);
-        osc.frequency.exponentialRampToValueAtTime(1240, now + 0.06);
-      } else {
-        osc.frequency.setValueAtTime(620, now);
-        osc.frequency.exponentialRampToValueAtTime(420, now + 0.06);
-      }
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.08);
+      const rising = delta >= 0;
+      this.tone(ctx, {
+        type: 'sine',
+        freq: rising ? 880 : 620,
+        freqEnd: rising ? 1240 : 420,
+        freqEndAt: now + 0.06,
+        start: now,
+        stop: now + 0.08,
+        gain: 0.08,
+        gainEndAt: now + 0.075,
+      });
     } catch {
       // Ignore
     }
@@ -313,16 +345,14 @@ export class DuelAudioEngine {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
       [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.07);
-        gain.gain.setValueAtTime(0.11, now + idx * 0.07);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.22);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.07);
-        osc.stop(now + idx * 0.07 + 0.24);
+        this.tone(ctx, {
+          type: 'triangle',
+          freq,
+          start: now + idx * 0.07,
+          stop: now + idx * 0.07 + 0.24,
+          gain: 0.11,
+          gainEndAt: now + idx * 0.07 + 0.22,
+        });
       });
     } catch {
       // Ignore
@@ -335,16 +365,14 @@ export class DuelAudioEngine {
       const { ctx } = this.nudgeResumeSync();
       const now = ctx.currentTime;
       [0, 0.22, 0.44].forEach((offset) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(880, now + offset);
-        gain.gain.setValueAtTime(0.12, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + offset);
-        osc.stop(now + offset + 0.17);
+        this.tone(ctx, {
+          type: 'square',
+          freq: 880,
+          start: now + offset,
+          stop: now + offset + 0.17,
+          gain: 0.12,
+          gainEndAt: now + offset + 0.16,
+        });
       });
     } catch {
       // Ignore
@@ -354,47 +382,43 @@ export class DuelAudioEngine {
   private playDamageSynth(ctx: AudioContext, preset: string): void {
     const now = ctx.currentTime;
     if (preset === 'laser') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(1600, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.35);
-      gain.gain.setValueAtTime(0.2, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.4);
+      this.tone(ctx, {
+        type: 'sawtooth',
+        freq: 1600,
+        freqEnd: 110,
+        freqEndAt: now + 0.35,
+        start: now,
+        stop: now + 0.4,
+        gain: 0.2,
+        gainEndAt: now + 0.38,
+      });
       return;
     }
 
     if (preset === 'heavy') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + 0.42);
-      gain.gain.setValueAtTime(0.32, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.46);
+      this.tone(ctx, {
+        type: 'triangle',
+        freq: 240,
+        freqEnd: 48,
+        freqEndAt: now + 0.42,
+        start: now,
+        stop: now + 0.46,
+        gain: 0.32,
+        gainEndAt: now + 0.45,
+      });
       return;
     }
 
     if (preset === 'retro') {
       [780, 620, 440, 260].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.065);
-        gain.gain.setValueAtTime(0.11, now + idx * 0.065);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.065 + 0.06);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.065);
-        osc.stop(now + idx * 0.065 + 0.065);
+        this.tone(ctx, {
+          type: 'square',
+          freq,
+          start: now + idx * 0.065,
+          stop: now + idx * 0.065 + 0.065,
+          gain: 0.11,
+          gainEndAt: now + idx * 0.065 + 0.06,
+        });
       });
       return;
     }
@@ -403,63 +427,57 @@ export class DuelAudioEngine {
     const totalTicks = 12;
     const interval = 0.038;
     for (let i = 0; i < totalTicks; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
       const base = 1400 - i * 32;
-      osc.frequency.setValueAtTime(base, now + i * interval);
-      osc.frequency.exponentialRampToValueAtTime(base * 1.18, now + i * interval + 0.028);
-      gain.gain.setValueAtTime(0.08, now + i * interval);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * interval + 0.035);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * interval);
-      osc.stop(now + i * interval + 0.038);
+      this.tone(ctx, {
+        type: 'sawtooth',
+        freq: base,
+        freqEnd: base * 1.18,
+        freqEndAt: now + i * interval + 0.028,
+        start: now + i * interval,
+        stop: now + i * interval + 0.038,
+        gain: 0.08,
+        gainEndAt: now + i * interval + 0.035,
+      });
     }
     const end = now + totalTicks * interval;
-    const thud = ctx.createOscillator();
-    const thudGain = ctx.createGain();
-    thud.type = 'sawtooth';
-    thud.frequency.setValueAtTime(400, end);
-    thud.frequency.exponentialRampToValueAtTime(150, end + 0.25);
-    thudGain.gain.setValueAtTime(0.18, end);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, end + 0.27);
-    thud.connect(thudGain);
-    thudGain.connect(ctx.destination);
-    thud.start(end);
-    thud.stop(end + 0.29);
+    this.tone(ctx, {
+      type: 'sawtooth',
+      freq: 400,
+      freqEnd: 150,
+      freqEndAt: end + 0.25,
+      start: end,
+      stop: end + 0.29,
+      gain: 0.18,
+      gainEndAt: end + 0.27,
+    });
   }
 
   private playHealSynth(ctx: AudioContext, preset: string): void {
     const now = ctx.currentTime;
     if (preset === 'crystal') {
       [880, 1175, 1568].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.07);
-        gain.gain.setValueAtTime(0.14, now + idx * 0.07);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.24);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.07);
-        osc.stop(now + idx * 0.07 + 0.26);
+        this.tone(ctx, {
+          type: 'sine',
+          freq,
+          start: now + idx * 0.07,
+          stop: now + idx * 0.07 + 0.26,
+          gain: 0.14,
+          gainEndAt: now + idx * 0.07 + 0.24,
+        });
       });
       return;
     }
 
     if (preset === 'retro-up') {
       [523, 659, 784, 1046].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.055);
-        gain.gain.setValueAtTime(0.09, now + idx * 0.055);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.06);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.055);
-        osc.stop(now + idx * 0.055 + 0.065);
+        this.tone(ctx, {
+          type: 'square',
+          freq,
+          start: now + idx * 0.055,
+          stop: now + idx * 0.055 + 0.065,
+          gain: 0.09,
+          gainEndAt: now + idx * 0.055 + 0.06,
+        });
       });
       return;
     }
@@ -468,31 +486,29 @@ export class DuelAudioEngine {
     const totalTicks = 12;
     const interval = 0.038;
     for (let i = 0; i < totalTicks; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
       const base = 850 + i * 42;
-      osc.frequency.setValueAtTime(base, now + i * interval);
-      osc.frequency.exponentialRampToValueAtTime(base * 1.15, now + i * interval + 0.028);
-      gain.gain.setValueAtTime(0.08, now + i * interval);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * interval + 0.035);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * interval);
-      osc.stop(now + i * interval + 0.038);
+      this.tone(ctx, {
+        type: 'triangle',
+        freq: base,
+        freqEnd: base * 1.15,
+        freqEndAt: now + i * interval + 0.028,
+        start: now + i * interval,
+        stop: now + i * interval + 0.038,
+        gain: 0.08,
+        gainEndAt: now + i * interval + 0.035,
+      });
     }
     const end = now + totalTicks * interval;
-    const chime = ctx.createOscillator();
-    const chimeGain = ctx.createGain();
-    chime.type = 'sine';
-    chime.frequency.setValueAtTime(880, end);
-    chime.frequency.exponentialRampToValueAtTime(1320, end + 0.24);
-    chimeGain.gain.setValueAtTime(0.16, end);
-    chimeGain.gain.exponentialRampToValueAtTime(0.001, end + 0.27);
-    chime.connect(chimeGain);
-    chimeGain.connect(ctx.destination);
-    chime.start(end);
-    chime.stop(end + 0.29);
+    this.tone(ctx, {
+      type: 'sine',
+      freq: 880,
+      freqEnd: 1320,
+      freqEndAt: end + 0.24,
+      start: end,
+      stop: end + 0.29,
+      gain: 0.16,
+      gainEndAt: end + 0.27,
+    });
   }
 
   playPhaseAlert(muted: boolean): void {
@@ -501,16 +517,14 @@ export class DuelAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     [660, 990].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-      gain.gain.setValueAtTime(0.08, now + idx * 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.14);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.08);
-      osc.stop(now + idx * 0.08 + 0.15);
+      this.tone(ctx, {
+        type: 'triangle',
+        freq,
+        start: now + idx * 0.08,
+        stop: now + idx * 0.08 + 0.15,
+        gain: 0.08,
+        gainEndAt: now + idx * 0.08 + 0.14,
+      });
     });
   }
 }

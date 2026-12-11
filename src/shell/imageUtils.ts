@@ -15,6 +15,19 @@ export interface DownscaledImage {
   release: () => void;
 }
 
+// Dibuja una región de la fuente (bitmap o canvas base) en el canvas de salida,
+// escalada para no superar outMaxWidth. Compartido por las dos rutas de carga.
+function createDrawRegion(source: CanvasImageSource): DownscaledImage['drawRegion'] {
+  return (canvas, sx, sy, sw, sh, outMaxWidth) => {
+    const scale = Math.min(1, outMaxWidth / Math.max(1, sw));
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Contexto 2D no disponible.');
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  };
+}
+
 export async function downscaleImageFile(
   file: File,
   maxWidth = 1200,
@@ -34,14 +47,7 @@ export async function downscaleImageFile(
       return {
         width: bitmap.width,
         height: bitmap.height,
-        drawRegion(canvas, sx, sy, sw, sh, outMaxWidth) {
-          const scale = Math.min(1, outMaxWidth / Math.max(1, sw));
-          canvas.width = Math.max(1, Math.round(sw * scale));
-          canvas.height = Math.max(1, Math.round(sh * scale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error('Contexto 2D no disponible.');
-          ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-        },
+        drawRegion: createDrawRegion(bitmap),
         release() {
           bitmap.close();
         },
@@ -72,14 +78,7 @@ export async function downscaleImageFile(
     return {
       width,
       height,
-      drawRegion(canvas, sx, sy, sw, sh, outMaxWidth) {
-        const scale = Math.min(1, outMaxWidth / Math.max(1, sw));
-        canvas.width = Math.max(1, Math.round(sw * scale));
-        canvas.height = Math.max(1, Math.round(sh * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Contexto 2D no disponible.');
-        ctx.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-      },
+      drawRegion: createDrawRegion(baseCanvas),
       release() {
         baseCanvas.width = 0;
         baseCanvas.height = 0;

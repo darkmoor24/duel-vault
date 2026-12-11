@@ -66,6 +66,13 @@ export function levenshtein(a: string, b: string): number {
   return prev[n] ?? 0;
 }
 
+/** Similitud por Levenshtein normalizada: 1 = idénticos, 0 = sin parecido. */
+function levenshteinSimilarity(a: string, b: string): number {
+  const dist = levenshtein(a, b);
+  const maxLen = Math.max(a.length, b.length);
+  return Math.max(0, 1 - dist / maxLen);
+}
+
 function scoreCandidate(queryNorm: string, targetNorm: string): number {
   if (!queryNorm || !targetNorm) return 0;
   if (queryNorm === targetNorm) return 1;
@@ -76,9 +83,7 @@ function scoreCandidate(queryNorm: string, targetNorm: string): number {
     return 0.8 + 0.1 * (queryNorm.length / targetNorm.length);
   }
 
-  const dist = levenshtein(queryNorm, targetNorm);
-  const maxLen = Math.max(queryNorm.length, targetNorm.length);
-  const charSim = Math.max(0, 1 - dist / maxLen);
+  const charSim = levenshteinSimilarity(queryNorm, targetNorm);
 
   const qTokens = queryNorm.split(' ').filter(Boolean);
   const tTokens = targetNorm.split(' ').filter(Boolean);
@@ -158,9 +163,7 @@ export function fuzzyTitleScore(queryNorm: string, targetNorm: string): number {
   if (!queryNorm || !targetNorm) return 0;
   if (queryNorm === targetNorm) return 1;
   const tri = trigramSimilarity(queryNorm, targetNorm);
-  const dist = levenshtein(queryNorm, targetNorm);
-  const maxLen = Math.max(queryNorm.length, targetNorm.length);
-  const levSim = Math.max(0, 1 - dist / maxLen);
+  const levSim = levenshteinSimilarity(queryNorm, targetNorm);
   return Math.max(tri, levSim);
 }
 

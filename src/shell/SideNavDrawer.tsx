@@ -143,9 +143,7 @@ export const SideNavDrawer: React.FC<SideNavDrawerProps> = ({
         <div className="p-3 border-t border-cyan-400/15 flex items-center justify-center shrink-0">
           <button
             type="button"
-            onClick={() => {
-              onOpenSettings();
-            }}
+            onClick={onOpenSettings}
             aria-label="Ajustes"
             title="Ajustes"
             className="cyber-ring-btn relative"

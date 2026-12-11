@@ -4,7 +4,6 @@ import {
   BrokenHeartIcon,
   CheckIcon,
   ChevronLeftIcon,
-  CloseIcon,
   CounterCrystalIcon,
   MinusIcon,
   PlusIcon,
@@ -21,6 +20,7 @@ import {
   setPlayerCounterLabel,
 } from './engine';
 import { COUNTER_PRESETS, RANDOM_CALLSIGNS } from './duelUi';
+import { ModalBackdrop, ModalCloseButton } from './duelPrimitives';
 
 interface SessionProps {
   player: 0 | 1;
@@ -45,27 +45,13 @@ export function DuelProfileModal({
   savePlayerProfile: (name: string) => unknown;
 }) {
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalBackdrop onClose={onClose}>
       <div className="cyber-drawer w-full max-w-md max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h2 className="font-black text-base text-slate-100">
             Perfil {player === 0 ? 'Jugador 1 (J1)' : 'Jugador 2 (J2)'}
           </h2>
-          <button
-            type="button"
-            onClick={() => onClose()}
-            aria-label="Cerrar perfil"
-            className="cyber-ring-btn-sm"
-          >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
-              <CloseIcon className="w-4 h-4" />
-            </span>
-          </button>
+          <ModalCloseButton label="Cerrar perfil" onClose={onClose} />
         </div>
 
         <div className="flex flex-col gap-2">
@@ -120,13 +106,12 @@ export function DuelProfileModal({
                   type="button"
                   aria-label={`Color ${hex}`}
                   onClick={() => commitSession(setPlayerBarColor(session, player, hex))}
-                  className={`min-h-[44px] rounded-xl border-2 transition flex items-center justify-center active:scale-95 ${
-                    selected ? 'border-white scale-105' : 'border-slate-800 hover:scale-105'
+                  className={`palette-swatch min-h-[44px] rounded-xl border-2 transition flex items-center justify-center active:scale-95 ${
+                    selected
+                      ? 'palette-swatch-selected border-white scale-105'
+                      : 'border-slate-800 hover:scale-105'
                   }`}
-                  style={{
-                    backgroundColor: hex,
-                    boxShadow: selected ? `0 0 14px ${hex}` : undefined,
-                  }}
+                  style={{ '--swatch-color': hex } as React.CSSProperties}
                 >
                   {selected && <CheckIcon className="w-4 h-4 text-slate-950" />}
                 </button>
@@ -168,7 +153,7 @@ export function DuelProfileModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -190,12 +175,7 @@ export function DuelCounterModal({
   audioEngineRef: React.MutableRefObject<DuelAudioEngine | null>;
 }) {
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalBackdrop onClose={onClose}>
       <div className="cyber-drawer w-full max-w-sm max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
@@ -204,16 +184,7 @@ export function DuelCounterModal({
               Contador · {player === 0 ? 'J1' : 'J2'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => onClose()}
-            aria-label="Cerrar contador"
-            className="cyber-ring-btn-sm"
-          >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
-              <CloseIcon className="w-4 h-4" />
-            </span>
-          </button>
+          <ModalCloseButton label="Cerrar contador" onClose={onClose} />
         </div>
 
         <div className="flex flex-col gap-2">
@@ -283,7 +254,7 @@ export function DuelCounterModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -307,6 +278,7 @@ export function DuelLpModal({
   const currentAmt = sanitizeAmountInput(inputVal);
   const queueSum = cardQueue.reduce((acc, n) => acc + n, 0);
   const totalAmt = Math.min(99999, queueSum + currentAmt);
+  const barColor = session.players[player].barColor;
 
   const handleAddCardToQueue = () => {
     if (currentAmt <= 0) return;
@@ -315,50 +287,27 @@ export function DuelLpModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalBackdrop onClose={onClose}>
       <div
-        style={{ '--p-color': session.players[player].barColor } as React.CSSProperties}
+        style={{ '--p-color': barColor } as React.CSSProperties}
         className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-lg max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5"
       >
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5 mb-3">
           <div className="flex items-center gap-2">
-            <span
-              className="w-3 h-3 rounded-full"
-              style={{
-                backgroundColor: session.players[player].barColor,
-                boxShadow: `0 0 10px ${session.players[player].barColor}`,
-              }}
-            />
+            <span className="w-3 h-3 rounded-full lp-modal-player-dot" />
             <h2 className="font-black text-sm tracking-wide text-slate-100">
               {player === 0 ? 'J1' : 'J2'} ·{' '}
               {session.players[player].name ||
                 (player === 0 ? 'Jugador 1' : 'Jugador 2')}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => onClose()}
-            aria-label="Cerrar calculadora"
-            className="cyber-ring-btn-sm"
-          >
-            <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
-              <CloseIcon className="w-4 h-4" />
-            </span>
-          </button>
+          <ModalCloseButton label="Cerrar calculadora" onClose={onClose} />
         </div>
 
         <div className="grid grid-cols-1 sm:landscape:grid-cols-2 md:grid-cols-2 gap-3 items-stretch">
           {/* Left Column: Readout + Actions */}
           <div className="flex flex-col justify-between gap-2.5">
-            <div
-              className="cyber-card rounded-xl p-3 text-right border"
-              style={{ borderColor: `${session.players[player].barColor}66` }}
-            >
+            <div className="cyber-card rounded-xl p-3 text-right border lp-modal-readout">
               <div className="text-[11px] text-slate-400 font-semibold">
                 Actual: <span className="tabular-nums text-slate-200">{session.players[player].lp} LP</span>
               </div>
@@ -481,6 +430,6 @@ export function DuelLpModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

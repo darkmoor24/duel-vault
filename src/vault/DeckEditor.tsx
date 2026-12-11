@@ -10,7 +10,6 @@ import {
   movePhysicalCopies,
   previewAssembleDeck,
   renameDeck,
-  searchCardsFuzzy,
   setDeckEnforceLimits,
   setDeckSlot,
   type CardPhysicalSummary,
@@ -21,12 +20,27 @@ import {
   BINDER_LOCATION,
   type AssemblePlan,
   type CardZone,
+  type DeckValidityReport,
 } from '../core/types';
 import { CardScannerModal } from '../scanner/CardScannerModal';
 import { AppTopBar } from '../shell/AppTopBar';
 import { CameraIcon, ChevronLeftIcon, CloseIcon, EditPencilIcon } from '../shell/Icons';
 import { CardThumb } from './CardThumb';
 import { DeckAddCardModal, DeckAssembleModal } from './DeckEditorModals';
+import { errorMessage, useFuzzyCardIds, QtySelector } from './vaultShared';
+
+/** Etiqueta y estilo del badge de validez (modo casual / válido / violación). */
+function getValidityBadge(
+  enforceLimits: boolean,
+  validity: DeckValidityReport,
+): { label: string; className: string } {
+  if (!enforceLimits) return { label: 'Modo Casual', className: 'bg-slate-800 text-slate-300' };
+  if (validity.valid) return { label: 'Deck válido', className: 'bg-emerald-500/20 text-emerald-300' };
+  return {
+    label: validity.violations[0] ?? 'Incompleto',
+    className: 'bg-amber-500/20 text-amber-300',
+  };
+}
 
 interface DeckEditorProps {
   deckId: string;
@@ -57,7 +71,7 @@ export function DeckEditor({
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [allCards, setAllCards] = useState<CardWithLocationSummary[]>([]);
   const [addQuery, setAddQuery] = useState('');
-  const [addFilteredIds, setAddFilteredIds] = useState<Set<string> | null>(null);
+  const addFilteredIds = useFuzzyCardIds(addQuery, allCards);
   const [pickedCard, setPickedCard] = useState<CardWithLocationSummary | null>(null);
   const [pickedSummary, setPickedSummary] = useState<CardPhysicalSummary | null>(null);
   const [pickedQty, setPickedQty] = useState(1);
@@ -80,6 +94,11 @@ export function DeckEditor({
     }
   }, [deckId, onBack]);
 
+  const refreshDeck = async () => {
+    await loadDetails();
+    onDataChanged();
+  };
+
   useEffect(() => {
     void loadDetails();
   }, [loadDetails, syncVersion]);
@@ -88,20 +107,6 @@ export function DeckEditor({
     if (!addModalOpen) return;
     void listCardsWithLocations().then(setAllCards);
   }, [addModalOpen]);
-
-  useEffect(() => {
-    if (!addQuery.trim()) {
-      setAddFilteredIds(null);
-      return;
-    }
-    let cancelled = false;
-    void searchCardsFuzzy(addQuery, 30).then((hits) => {
-      if (!cancelled) setAddFilteredIds(new Set(hits.map((h) => h.id)));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [addQuery, allCards]);
 
   useEffect(() => {
     if (!pickedCard) {
@@ -125,6 +130,7 @@ export function DeckEditor({
   }
 
   const { deck, slots, cardsById, validity, statusByCardId } = details;
+  const validityBadge = getValidityBadge(deck.enforceLimits, validity);
   const zoneSlots = slots
     .filter((s) => s.zone === activeZone)
     .sort((a, b) => (cardsById[a.cardId]?.name ?? '').localeCompare(cardsById[b.cardId]?.name ?? ''));
@@ -138,10 +144,9 @@ export function DeckEditor({
     setActionError('');
     try {
       await setDeckSlot(deck.id, cardId, activeZone, qty);
-      await loadDetails();
-      onDataChanged();
+      await refreshDeck();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'No se pudo actualizar cantidad.');
+      setActionError(errorMessage(err, 'No se pudo actualizar cantidad.'));
     }
   };
 
@@ -158,15 +163,14 @@ export function DeckEditor({
     try {
       await executeAssembleDeck(deck.id, assemblePlan.fingerprint);
       setAssemblePlan(null);
-      await loadDetails();
-      onDataChanged();
+      await refreshDeck();
     } catch (err) {
       if (err instanceof AssembleDriftError) {
         const fresh = await previewAssembleDeck(deck.id);
         setAssemblePlan(fresh);
         setAssembleError('El inventario cambió mientras revisabas; vista previa actualizada.');
       } else {
-        setAssembleError(err instanceof Error ? err.message : 'Error armando mazo.');
+        setAssembleError(errorMessage(err, 'Error armando mazo.'));
       }
     } finally {
       setAssembling(false);
@@ -227,10 +231,9 @@ export function DeckEditor({
                     try {
                       await renameDeck(deck.id, nameDraft);
                       setEditingName(false);
-                      await loadDetails();
-                      onDataChanged();
+                      await refreshDeck();
                     } catch (err) {
-                      setActionError(err instanceof Error ? err.message : 'Error al renombrar.');
+                      setActionError(errorMessage(err, 'Error al renombrar.'));
                     }
                   }}
                   className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
@@ -254,8 +257,7 @@ export function DeckEditor({
               type="button"
               onClick={async () => {
                 await setDeckEnforceLimits(deck.id, !deck.enforceLimits);
-                await loadDetails();
-                onDataChanged();
+                await refreshDeck();
               }}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 border ${
                 deck.enforceLimits
@@ -269,20 +271,8 @@ export function DeckEditor({
 
           {/* Validity & Assemble Banner */}
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span
-              className={`px-2 py-0.5 rounded-md font-semibold ${
-                !deck.enforceLimits
-                  ? 'bg-slate-800 text-slate-300'
-                  : validity.valid
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'bg-amber-500/20 text-amber-300'
-              }`}
-            >
-              {!deck.enforceLimits
-                ? 'Modo Casual'
-                : validity.valid
-                  ? 'Deck válido'
-                : validity.violations[0] ?? 'Incompleto'}
+            <span className={`px-2 py-0.5 rounded-md font-semibold ${validityBadge.className}`}>
+              {validityBadge.label}
           </span>
 
           {totalMissingPhysical > 0 && (
@@ -366,6 +356,10 @@ export function DeckEditor({
           const st = statusByCardId[slot.cardId];
           if (!card || !st) return null;
           const missingInDeck = Math.max(0, st.needed - st.present);
+          const handleMoveCopies = async (from: string, count: number) => {
+            await movePhysicalCopies(card.id, from, deck.id, Math.min(missingInDeck, count));
+            await refreshDeck();
+          };
 
           return (
             <div
@@ -388,19 +382,14 @@ export function DeckEditor({
                   </div>
                   <div className="flex items-center justify-between pt-1.5 gap-2">
                     <div className="flex gap-1">
-                      {[1, 2, 3].map((n) => (
-                        <button
-                          key={n}
-                          onClick={() => void handleSetQty(card.id, n)}
-                          className={`w-8 h-7 rounded-lg font-bold ${
-                            slot.quantity === n
-                              ? 'bg-amber-500 text-zinc-950'
-                              : 'bg-zinc-800 text-zinc-300'
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      ))}
+                      <QtySelector
+                        options={[1, 2, 3]}
+                        value={slot.quantity}
+                        onSelect={(n) => void handleSetQty(card.id, n)}
+                        buttonClassName="w-8 h-7"
+                        inactiveClassName="bg-zinc-800 text-zinc-300"
+                        className="flex gap-1"
+                      />
                       {!deck.enforceLimits && (
                         <>
                           <button
@@ -430,16 +419,7 @@ export function DeckEditor({
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-800/80">
                   {st.inBinder > 0 && (
                     <button
-                      onClick={async () => {
-                        await movePhysicalCopies(
-                          card.id,
-                          BINDER_LOCATION,
-                          deck.id,
-                          Math.min(missingInDeck, st.inBinder),
-                        );
-                        await loadDetails();
-                        onDataChanged();
-                      }}
+                      onClick={() => void handleMoveCopies(BINDER_LOCATION, st.inBinder)}
                       className="px-2 py-0.5 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-semibold"
                     >
                       En carpeta (×{st.inBinder}) · Traer aquí
@@ -449,16 +429,7 @@ export function DeckEditor({
                   {st.elsewhere.map((other) => (
                     <button
                       key={other.deckId}
-                      onClick={async () => {
-                        await movePhysicalCopies(
-                          card.id,
-                          other.deckId,
-                          deck.id,
-                          Math.min(missingInDeck, other.count),
-                        );
-                        await loadDetails();
-                        onDataChanged();
-                      }}
+                      onClick={() => void handleMoveCopies(other.deckId, other.count)}
                       className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold text-left"
                     >
                       Ausente — actualmente en: {other.deckName} (×{other.count}) · Mover
@@ -469,8 +440,7 @@ export function DeckEditor({
                     <button
                       onClick={async () => {
                         await addPhysicalCopies(card.id, 1, deck.id);
-                        await loadDetails();
-                        onDataChanged();
+                        await refreshDeck();
                       }}
                       className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-300 font-semibold"
                     >
@@ -528,8 +498,7 @@ export function DeckEditor({
         }}
         onClose={() => setScannerOpen(false)}
         onSaved={() => {
-          void loadDetails();
-          onDataChanged();
+          void refreshDeck();
         }}
       />
 
@@ -550,10 +519,7 @@ export function DeckEditor({
           setPickedAction={setPickedAction}
           pickedSummary={pickedSummary}
           onClose={() => setAddModalOpen(false)}
-          onConfirmed={async () => {
-            await loadDetails();
-            onDataChanged();
-          }}
+          onConfirmed={refreshDeck}
           onError={(msg) => setActionError(msg)}
         />
       )}

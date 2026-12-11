@@ -3,7 +3,6 @@ import {
   getCardPhysicalSummary,
   listCardsWithLocations,
   listDecksWithSummaries,
-  searchCardsFuzzy,
   upsertCard,
   type CardPhysicalSummary,
   type CardWithLocationSummary,
@@ -15,6 +14,7 @@ import { CameraIcon, PlusIcon } from '../shell/Icons';
 import { canvasToJpegBlob, downscaleImageFile } from '../shell/imageUtils';
 import { CollectionCardModal } from './CollectionCardModal';
 import { CardThumb } from './CardThumb';
+import { errorMessage, useFuzzyCardIds } from './vaultShared';
 
 interface CollectionViewProps {
   syncVersion: number;
@@ -31,7 +31,7 @@ export function CollectionView({
 }: CollectionViewProps) {
   const [cards, setCards] = useState<CardWithLocationSummary[]>([]);
   const [query, setQuery] = useState('');
-  const [matchedIds, setMatchedIds] = useState<Set<string> | null>(null);
+  const matchedIds = useFuzzyCardIds(query, cards);
   const [scannerOpen, setScannerOpen] = useState(false);
 
   // Manual Add / Edit Modal
@@ -63,21 +63,6 @@ export function CollectionView({
   }, [loadCards, syncVersion]);
 
   useEffect(() => {
-    const trimmed = query.trim();
-    if (!trimmed) {
-      setMatchedIds(null);
-      return;
-    }
-    let cancelled = false;
-    void searchCardsFuzzy(trimmed, 30).then((hits) => {
-      if (!cancelled) setMatchedIds(new Set(hits.map((h) => h.id)));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [query, cards]);
-
-  useEffect(() => {
     return () => {
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
     };
@@ -94,12 +79,8 @@ export function CollectionView({
     setAliasInput('');
     setDefaultZone('MAIN');
     setInitialCopies(1);
-    setPhotoBlob(null);
-    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    setPhotoPreviewUrl(null);
     setDetailSummary(null);
-    setConfirmDelete(false);
-    setFormError('');
+    resetFormState();
     setFormOpen(true);
   };
 
@@ -108,11 +89,7 @@ export function CollectionView({
     setNameInput(item.card.name);
     setAliasInput(item.card.aliases.join(', '));
     setDefaultZone(item.card.defaultZone);
-    setPhotoBlob(null);
-    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    setPhotoPreviewUrl(null);
-    setConfirmDelete(false);
-    setFormError('');
+    resetFormState();
     setFormOpen(true);
     const sum = await getCardPhysicalSummary(item.card.id);
     setDetailSummary(sum);
@@ -133,8 +110,22 @@ export function CollectionView({
       setPhotoBlob(jpeg);
       setPhotoPreviewUrl(URL.createObjectURL(jpeg));
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Error procesando foto.');
+      setFormError(errorMessage(err, 'Error procesando foto.'));
     }
+  };
+
+  const refreshCollection = async () => {
+    await loadCards();
+    onDataChanged();
+  };
+
+  /** Limpia foto, confirmación de borrado y error del formulario. */
+  const resetFormState = () => {
+    setPhotoBlob(null);
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    setPhotoPreviewUrl(null);
+    setConfirmDelete(false);
+    setFormError('');
   };
 
   const handleSaveForm = async () => {
@@ -156,10 +147,9 @@ export function CollectionView({
       });
       setThumbTick((t) => t + 1);
       setFormOpen(false);
-      await loadCards();
-      onDataChanged();
+      await refreshCollection();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Error guardando carta.');
+      setFormError(errorMessage(err, 'Error guardando carta.'));
     } finally {
       setSaving(false);
     }
@@ -168,8 +158,7 @@ export function CollectionView({
   const refreshEditSummary = async (cardId: string) => {
     const sum = await getCardPhysicalSummary(cardId);
     setDetailSummary(sum);
-    await loadCards();
-    onDataChanged();
+    await refreshCollection();
   };
 
   return (
@@ -308,8 +297,7 @@ export function CollectionView({
           onClose={() => setFormOpen(false)}
           onDeleted={async () => {
             setFormOpen(false);
-            await loadCards();
-            onDataChanged();
+            await refreshCollection();
           }}
         />
       )}

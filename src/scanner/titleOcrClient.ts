@@ -35,38 +35,38 @@ export class TitleOcrClient {
     return this.worker;
   }
 
-  async init(): Promise<void> {
+  /** Envía un mensaje al worker y resuelve con su respuesta (por `id`). */
+  private request(message: Record<string, unknown>, transfer: Transferable[] = []): Promise<OcrTitleResult> {
     const worker = this.getWorker();
     const id = this.nextId++;
+    return new Promise<OcrTitleResult>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      worker.postMessage({ id, ...message }, transfer);
+    });
+  }
+
+  async init(): Promise<void> {
     // Base ML absoluta resuelta contra la URL de la pagina. El worker vive
     // en …/assets/ y una ruta relativa ('./ml/') se resolveria contra su
     // propio script (…/assets/ml/…, 404) en vez de contra la raiz de la app,
     // asi que la base se le pasa ya resuelta. Funciona igual en local, en
     // Netlify (raiz) y en GitHub Pages (subpath /duel-vault/).
     const mlBase = new URL(ML_BASE, location.href).href;
-    await new Promise<OcrTitleResult>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      worker.postMessage({ id, type: 'init', mlBase });
-    });
+    await this.request({ type: 'init', mlBase });
     this.ocrAvailable = true;
   }
 
   /** Envía el tensor ya preprocesado; su ArrayBuffer se transfiere al worker. */
   async recognizeTitle(tensor: TitleTensor): Promise<OcrTitleResult> {
-    const worker = this.getWorker();
-    const id = this.nextId++;
     const started = performance.now();
-    const res = await new Promise<OcrTitleResult>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      const buffer = tensor.data.buffer.slice(
-        tensor.data.byteOffset,
-        tensor.data.byteOffset + tensor.data.byteLength,
-      ) as ArrayBuffer;
-      worker.postMessage(
-        { id, type: 'recognize', title: { buffer, width: tensor.width, height: tensor.height } },
-        [buffer],
-      );
-    });
+    const buffer = tensor.data.buffer.slice(
+      tensor.data.byteOffset,
+      tensor.data.byteOffset + tensor.data.byteLength,
+    ) as ArrayBuffer;
+    const res = await this.request(
+      { type: 'recognize', title: { buffer, width: tensor.width, height: tensor.height } },
+      [buffer],
+    );
     return { ...res, elapsedMs: Math.round(performance.now() - started) };
   }
 

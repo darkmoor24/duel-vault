@@ -24,10 +24,24 @@ function fromBase64(input: string): Uint8Array {
   return out;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 export interface LicenseVerifyResult {
   valid: boolean;
   payload?: LicensePayload;
   error?: string;
+}
+
+function isLicensePayload(value: unknown): value is LicensePayload {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    typeof (value as LicensePayload).id === 'string' &&
+    (value as LicensePayload).tier === 'pro' &&
+    typeof (value as LicensePayload).issuedAt === 'string'
+  );
 }
 
 export async function verifyLicenseKey(
@@ -61,13 +75,7 @@ export async function verifyLicenseKey(
     return { valid: false, error: 'Payload JSON inválido en la clave.' };
   }
 
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    typeof (parsed as LicensePayload).id !== 'string' ||
-    (parsed as LicensePayload).tier !== 'pro' ||
-    typeof (parsed as LicensePayload).issuedAt !== 'string'
-  ) {
+  if (!isLicensePayload(parsed)) {
     return { valid: false, error: 'Campos de licencia incompletos.' };
   }
 
@@ -75,7 +83,7 @@ export async function verifyLicenseKey(
     const spki = fromBase64(publicKeySpkiBase64);
     const key = await crypto.subtle.importKey(
       'spki',
-      spki.buffer.slice(spki.byteOffset, spki.byteOffset + spki.byteLength) as ArrayBuffer,
+      toArrayBuffer(spki),
       { name: 'Ed25519' },
       false,
       ['verify'],
@@ -83,13 +91,13 @@ export async function verifyLicenseKey(
     const ok = await crypto.subtle.verify(
       'Ed25519',
       key,
-      sigBytes.buffer.slice(sigBytes.byteOffset, sigBytes.byteOffset + sigBytes.byteLength) as ArrayBuffer,
+      toArrayBuffer(sigBytes),
       textEncoder.encode(signingInput),
     );
     if (!ok) {
       return { valid: false, error: 'Firma digital inválida.' };
     }
-    return { valid: true, payload: parsed as LicensePayload };
+    return { valid: true, payload: parsed };
   } catch (err) {
     return {
       valid: false,

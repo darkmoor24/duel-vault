@@ -1,3 +1,4 @@
+import type React from 'react';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { CameraIcon, CloseIcon } from '../shell/Icons';
 import {
@@ -43,6 +44,8 @@ import {
   warpQuadToRect,
   type HashGallery,
   type QuadPoint,
+  type QualityResult,
+  type Rect,
   type SetCodeEntry,
   type SetCodeRow,
 } from './pipeline';
@@ -206,6 +209,15 @@ export function CardScannerModal({
     if (videoRef.current) videoRef.current.srcObject = null;
   };
 
+  /** Apaga la cámara: detiene el stream y limpia el estado de captura. */
+  const stopCamera = () => {
+    stopStream();
+    setCameraOn(false);
+    cameraOnRef.current = false;
+    pausedRef.current = false;
+    setCaptured(false);
+  };
+
   /** Restablece el marco a un rectángulo centrado del tamaño del slider. */
   const resetQuadToScale = (scale: number) => {
     const preview = previewRef.current;
@@ -314,15 +326,30 @@ export function CardScannerModal({
     }
   };
 
+  /** Limpia los campos del formulario (nombre, código, alias, cantidad,
+   *  vínculo con la colección). Lo usan el reset al abrir y el reset tras
+   *  guardar. */
+  const resetFormFields = () => {
+    setCardName('');
+    setCodeInput('');
+    codeInputRef.current = '';
+    setCodeSuggestions([]);
+    setAliasInput('');
+    setQuantity(1);
+    setQtyCustomOpen(false);
+    setCustomQtyInput('');
+    setMatches([]);
+    setSelectedMatch(null);
+    setMatchSummary(null);
+    setUpdateMatchedPhoto(false);
+    setCopyChoice('none');
+  };
+
   // Reset al abrir/cerrar + cargar galería de hashes en local.
   useEffect(() => {
     if (!open) {
-      stopStream();
-      setCameraOn(false);
-      cameraOnRef.current = false;
+      stopCamera();
       confirmedRef.current = false;
-      pausedRef.current = false;
-      setCaptured(false);
       voterRef.current.reset();
       ocrRef.current?.dispose();
       ocrRef.current = null;
@@ -332,18 +359,8 @@ export function CardScannerModal({
     setErrorMsg('');
     setOcrError('');
     setScan(EMPTY_SCAN);
-    setCardName('');
-    setCodeInput('');
-    codeInputRef.current = '';
-    setCodeSuggestions([]);
-    setAliasInput('');
+    resetFormFields();
     setDefaultZone(deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN');
-    setQuantity(1);
-    setMatches([]);
-    setSelectedMatch(null);
-    setMatchSummary(null);
-    setUpdateMatchedPhoto(false);
-    setCopyChoice('none');
     confirmedRef.current = false;
     pausedRef.current = false;
     setCaptured(false);
@@ -356,8 +373,6 @@ export function CardScannerModal({
       window.clearTimeout(flashTimeoutRef.current);
       flashTimeoutRef.current = null;
     }
-    setQtyCustomOpen(false);
-    setCustomQtyInput('');
     voterRef.current.reset();
     setGalleryState('loading');
     void loadHashGallery().then((g) => {
@@ -522,21 +537,51 @@ export function CardScannerModal({
     return { width: data.width, height: data.height, data: data.data };
   };
 
+  /** Recorta un ROI del frame ya corregido a un canvas de trabajo. */
+  const drawCropToCanvas = (
+    canvas: HTMLCanvasElement,
+    src: HTMLCanvasElement,
+    rect: Rect,
+    outWidth: number,
+    outHeight: number,
+  ) => {
+    canvas.width = outWidth;
+    canvas.height = outHeight;
+    canvas
+      .getContext('2d')
+      ?.drawImage(src, rect.x, rect.y, rect.width, rect.height, 0, 0, outWidth, outHeight);
+  };
+
+  /** Copia un canvas de trabajo al canvas de debug (mismo tamaño). */
+  const copyToDebugCanvas = (src: HTMLCanvasElement | null, dst: HTMLCanvasElement | null) => {
+    if (!src || !dst) return;
+    dst.width = src.width;
+    dst.height = src.height;
+    dst.getContext('2d')?.drawImage(src, 0, 0);
+  };
+
   const drawDebug = () => {
-    const art = artCanvasRef.current;
-    const title = titleCanvasRef.current;
-    const artDbg = artDebugRef.current;
-    const titleDbg = titleDebugRef.current;
-    if (art && artDbg) {
-      artDbg.width = art.width;
-      artDbg.height = art.height;
-      artDbg.getContext('2d')?.drawImage(art, 0, 0);
-    }
-    if (title && titleDbg) {
-      titleDbg.width = title.width;
-      titleDbg.height = title.height;
-      titleDbg.getContext('2d')?.drawImage(title, 0, 0);
-    }
+    copyToDebugCanvas(artCanvasRef.current, artDebugRef.current);
+    copyToDebugCanvas(titleCanvasRef.current, titleDebugRef.current);
+  };
+
+  /** Actualiza el panel de estado/debug con el resultado de un frame. */
+  const updateScan = (
+    quality: QualityResult,
+    hashTop: HashMatch[],
+    rawOcr: string,
+    info: string,
+    valid = quality.valid,
+  ) => {
+    setScan((s) => ({
+      ...s,
+      laplacian: quality.laplacianVariance,
+      glarePct: quality.glarePct,
+      valid,
+      hashTop,
+      rawOcr,
+      info,
+    }));
   };
 
   /** Evalúa un frame ya dibujado en frameCanvas: calidad, hash, OCR y votación.
@@ -574,7 +619,7 @@ export function CardScannerModal({
         info = 'Inclina ligeramente la carta para evitar el reflejo';
       }
       if (!quality.sharp) {
-        setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: false, hashTop, rawOcr, info }));
+        updateScan(quality, hashTop, rawOcr, info, false);
         drawDebug();
         return;
       }
@@ -584,7 +629,7 @@ export function CardScannerModal({
       const top = hashTop[0]!;
       if (!capture) {
         // En vivo el hash confiado vota; el idioma lo pone el OCR cuando corre.
-        setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info: `Coincide con: "${displayCardName(top.name, top.nameEs)}"` }));
+        updateScan(quality, hashTop, rawOcr, `Coincide con: "${displayCardName(top.name, top.nameEs)}"`);
         drawDebug();
         voterRef.current.push({ cardId: top.cardId, name: top.name, nameEs: top.nameEs ?? null });
         const winner = voterRef.current.winner();
@@ -631,7 +676,7 @@ export function CardScannerModal({
             info = fused
               ? `Coincide con: "${bestDisplay}"`
               : `Título leído: "${rawOcr}" → "${bestDisplay}"`;
-            setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info }));
+            updateScan(quality, hashTop, rawOcr, info);
             drawDebug();
             if (capture) {
               if (fused) {
@@ -671,7 +716,7 @@ export function CardScannerModal({
       await confirmCandidate(hashTop[0]!);
       return;
     }
-    setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info }));
+    updateScan(quality, hashTop, rawOcr, info);
     drawDebug();
   };
 
@@ -731,14 +776,10 @@ export function CardScannerModal({
 
       const artW = 128;
       const artH = Math.max(1, Math.round((artW * artRect.height) / artRect.width));
-      artCanvas.width = artW;
-      artCanvas.height = artH;
-      artCanvas.getContext('2d')?.drawImage(frameCanvas, artRect.x, artRect.y, artRect.width, artRect.height, 0, 0, artW, artH);
+      drawCropToCanvas(artCanvas, frameCanvas, artRect, artW, artH);
 
       const titleW = Math.max(1, Math.round((48 * titleRect.width) / titleRect.height));
-      titleCanvas.width = titleW;
-      titleCanvas.height = 48;
-      titleCanvas.getContext('2d')?.drawImage(frameCanvas, titleRect.x, titleRect.y, titleRect.width, titleRect.height, 0, 0, titleW, 48);
+      drawCropToCanvas(titleCanvas, frameCanvas, titleRect, titleW, 48);
 
       await processFrameCanvas(capture);
     } finally {
@@ -787,19 +828,7 @@ export function CardScannerModal({
   /** Tras guardar, NO se cierra el modal: se limpia el formulario, se
    *  reanuda el escaneo en vivo y se avisa para enfocar otra carta. */
   const resetAfterSave = () => {
-    setCardName('');
-    setCodeInput('');
-    codeInputRef.current = '';
-    setCodeSuggestions([]);
-    setAliasInput('');
-    setQuantity(1);
-    setQtyCustomOpen(false);
-    setCustomQtyInput('');
-    setMatches([]);
-    setSelectedMatch(null);
-    setMatchSummary(null);
-    setUpdateMatchedPhoto(false);
-    setCopyChoice('none');
+    resetFormFields();
     setErrorMsg('');
     releaseMedia();
     resumeLive();
@@ -898,19 +927,27 @@ export function CardScannerModal({
     });
   };
 
-  /** Elegir una sugerencia de código: mismo flujo que el Top 3 (nombre
-   *  ES visible, vínculo con la colección por el canónico EN). */
-  const selectCodeSuggestion = (s: { cardId: number; name: string; nameEs?: string | null }) => {
-    const display = displayCardName(s.name, s.nameEs);
-    confirmedCanonicalRef.current = s.name;
+  /** Aplica una elección del escáner (Top 3, código o sugerencia): nombre
+   *  visible (ES oficial si existe), refs canónicas, congela la vista y
+   *  vincula con la colección. Devuelve el nombre visible. */
+  const applyScannedChoice = (name: string, nameEs?: string | null): string => {
+    const display = displayCardName(name, nameEs);
+    confirmedCanonicalRef.current = name;
     confirmedDisplayRef.current = display;
     freezePreview();
     setCardName(display);
+    void linkCollectionMatch(name, display);
+    return display;
+  };
+
+  /** Elegir una sugerencia de código: mismo flujo que el Top 3 (nombre
+   *  ES visible, vínculo con la colección por el canónico EN). */
+  const selectCodeSuggestion = (s: { cardId: number; name: string; nameEs?: string | null }) => {
+    const display = applyScannedChoice(s.name, s.nameEs);
     setCodeInput('');
     codeInputRef.current = '';
     setCodeSuggestions([]);
     setScan((prev) => ({ ...prev, info: `"${display}"` }));
-    void linkCollectionMatch(s.name, display);
   };
 
   /** Búsqueda por código con el botón Buscar: acepta el passcode de 8
@@ -950,13 +987,8 @@ export function CardScannerModal({
       return;
     }
     setErrorMsg('');
-    const display = displayCardName(entry.name, entry.nameEs);
-    confirmedCanonicalRef.current = entry.name;
-    confirmedDisplayRef.current = display;
-    freezePreview();
-    setCardName(display);
+    const display = applyScannedChoice(entry.name, entry.nameEs);
     setScan((s) => ({ ...s, info: `Código ${q}: "${display}"` }));
-    void linkCollectionMatch(entry.name, display);
   };
 
   // Bucle de cámara: ~300 ms, esperando al frame anterior.
@@ -1044,6 +1076,8 @@ export function CardScannerModal({
       resetAfterSave();
     } catch (err) {
       if (err instanceof DuplicateCardError) {
+        const existingName =
+          err.existingCard.aliases[0] || confirmedDisplayRef.current || err.existingCard.name;
         setSelectedMatch({
           id: err.existingCard.id,
           name: err.existingCard.name,
@@ -1051,9 +1085,9 @@ export function CardScannerModal({
           matchedText: err.existingCard.name,
           aliases: err.existingCard.aliases,
         });
-        setCardName(err.existingCard.aliases[0] || confirmedDisplayRef.current || err.existingCard.name);
+        setCardName(existingName);
         setErrorMsg(
-          `Esta carta ya existe en tu colección como "${err.existingCard.aliases[0] || confirmedDisplayRef.current || err.existingCard.name}". Revisa las opciones abajo para usarla o añadir copias.`,
+          `Esta carta ya existe en tu colección como "${existingName}". Revisa las opciones abajo para usarla o añadir copias.`,
         );
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar.');
@@ -1070,8 +1104,7 @@ export function CardScannerModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      {/* Keyframes del flash de captura (efecto de obturador). */}
-      <style>{`@keyframes scanner-flash { from { opacity: 1; } to { opacity: 0; } }`}</style>
+      {/* Flash de captura: clase .scanner-flash (.refactor-css/scanner.css). */}
       <div className="w-full h-[100dvh] overflow-y-auto [scrollbar-gutter:stable] p-3 sm:p-4 flex flex-col gap-3 safe-pb text-xs">
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5">
           <div>
@@ -1111,10 +1144,7 @@ export function CardScannerModal({
             className="absolute inset-0 h-full w-full object-cover bg-black"
           />
           {flash && (
-            <div
-              className="absolute inset-0 z-30 bg-white pointer-events-none"
-              style={{ animation: 'scanner-flash 0.35s ease-out forwards' }}
-            />
+            <div className="absolute inset-0 z-30 bg-white pointer-events-none scanner-flash" />
           )}
           {captured && (
             <div className="absolute top-2 left-2 z-10 px-2 py-1 rounded-full bg-black/70 text-emerald-200 text-[11px] font-semibold pointer-events-none">
@@ -1130,7 +1160,7 @@ export function CardScannerModal({
                 stroke="rgba(52, 211, 153, 0.9)"
                 strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
-                style={{ pointerEvents: cameraOn ? 'all' : 'none', cursor: 'grab', touchAction: 'none' }}
+                className={`scanner-frame-polygon${cameraOn ? '' : ' scanner-frame-polygon--off'}`}
                 onPointerDown={onQuadBodyPointerDown}
                 onPointerMove={onQuadBodyPointerMove}
                 onPointerUp={onQuadBodyPointerUp}
@@ -1149,8 +1179,8 @@ export function CardScannerModal({
                   onPointerMove={onQuadCornerPointerMove}
                   onPointerUp={onQuadCornerPointerUp}
                   onPointerCancel={onQuadCornerPointerUp}
-                  className="absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400 border-2 border-white shadow touch-none cursor-grab"
-                  style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+                  className="scanner-corner absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400 border-2 border-white shadow touch-none cursor-grab"
+                  style={{ '--corner-x': `${pt.x * 100}%`, '--corner-y': `${pt.y * 100}%` } as React.CSSProperties}
                 />
               ))}
           </div>
@@ -1210,13 +1240,7 @@ export function CardScannerModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                stopStream();
-                setCameraOn(false);
-                cameraOnRef.current = false;
-                pausedRef.current = false;
-                setCaptured(false);
-              }}
+              onClick={() => stopCamera()}
               className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
             >
               Apagar cámara
@@ -1263,12 +1287,7 @@ export function CardScannerModal({
                   // colección y el guardado usan el canónico EN (ver handleSave).
                   // Elegir una opción congela la vista (como una confirmación)
                   // para que no se vuelva a lanzar el reconocimiento.
-                  const display = displayCardName(m.name, m.nameEs);
-                  confirmedCanonicalRef.current = m.name;
-                  confirmedDisplayRef.current = display;
-                  freezePreview();
-                  setCardName(display);
-                  void linkCollectionMatch(m.name, display);
+                  applyScannedChoice(m.name, m.nameEs);
                 }}
                 className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
               >

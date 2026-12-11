@@ -3,12 +3,33 @@ import { createDeck, listDecksWithSummaries, type DeckSummaryItem } from '../cor
 import { AppTopBar } from '../shell/AppTopBar';
 import { PlusIcon } from '../shell/Icons';
 import { DeckEditor } from './DeckEditor';
+import { ModalOverlay, errorMessage } from './vaultShared';
 
 interface DecksViewProps {
   syncVersion: number;
   onDataChanged: () => void;
   onOpenMenu: () => void;
   hasAlertDot?: boolean;
+}
+
+/** Etiqueta y estilo del badge de estado físico del mazo. */
+function getDeckStatus(
+  missingPhysicalCount: number,
+  totalNeededCount: number,
+): { label: string; className: string } {
+  if (totalNeededCount === 0) {
+    return { label: 'Vacío', className: 'bg-slate-800 text-slate-300 border border-slate-700' };
+  }
+  if (missingPhysicalCount === 0) {
+    return {
+      label: 'Listo para jugar',
+      className: 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30',
+    };
+  }
+  return {
+    label: `Faltan ${missingPhysicalCount} físicas`,
+    className: 'bg-amber-500/20 text-amber-300 border border-amber-400/30',
+  };
 }
 
 export function DecksView({
@@ -61,7 +82,7 @@ export function DecksView({
       onDataChanged();
       setSelectedDeckId(created.id);
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'No se pudo crear el mazo.');
+      setCreateError(errorMessage(err, 'No se pudo crear el mazo.'));
     }
   };
 
@@ -97,7 +118,9 @@ export function DecksView({
             </div>
           )}
 
-          {decks.map(({ deck, validity, missingPhysicalCount, presentPhysicalCount, totalNeededCount }) => (
+          {decks.map(({ deck, validity, missingPhysicalCount, presentPhysicalCount, totalNeededCount }) => {
+            const status = getDeckStatus(missingPhysicalCount, totalNeededCount);
+            return (
             <button
               key={deck.id}
               type="button"
@@ -107,19 +130,9 @@ export function DecksView({
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-base text-white truncate">{deck.name}</span>
                 <span
-                  className={`text-xs px-2 py-0.5 rounded-full font-semibold shrink-0 ${
-                    missingPhysicalCount === 0 && totalNeededCount > 0
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                      : missingPhysicalCount > 0
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
-                        : 'bg-slate-800 text-slate-300 border border-slate-700'
-                  }`}
+                  className={`text-xs px-2 py-0.5 rounded-full font-semibold shrink-0 ${status.className}`}
                 >
-                  {totalNeededCount === 0
-                    ? 'Vacío'
-                    : missingPhysicalCount === 0
-                      ? 'Listo para jugar'
-                      : `Faltan ${missingPhysicalCount} físicas`}
+                  {status.label}
                 </span>
               </div>
 
@@ -132,16 +145,15 @@ export function DecksView({
                 </span>
               </div>
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
 
       {createOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setCreateOpen(false);
-          }}
+        <ModalOverlay
+          className="bg-slate-950/80 backdrop-blur-sm items-center p-4"
+          onClose={() => setCreateOpen(false)}
         >
           <div className="cyber-drawer w-full max-w-xs border border-cyan-400/30 rounded-2xl p-4 flex flex-col gap-3 text-xs">
             <h2 className="font-black text-sm text-white">Nuevo Mazo</h2>
@@ -180,7 +192,7 @@ export function DecksView({
               </button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

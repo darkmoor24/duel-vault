@@ -61,6 +61,22 @@ export function roiToPixels(frame: Rect, roi: RoiFractions): Rect {
   };
 }
 
+/** Geometría compartida del mapeo object-cover: escala y desplazamiento
+ *  del vídeo dentro del elemento (misma fórmula para rects y puntos). */
+function objectCoverGeometry(
+  videoWidth: number,
+  videoHeight: number,
+  elementWidth: number,
+  elementHeight: number,
+): { scale: number; offsetX: number; offsetY: number } {
+  const scale = Math.max(elementWidth / videoWidth, elementHeight / videoHeight);
+  return {
+    scale,
+    offsetX: (elementWidth - videoWidth * scale) / 2,
+    offsetY: (elementHeight - videoHeight * scale) / 2,
+  };
+}
+
 /**
  * Mapeo object-cover: el rectángulo del marco guía, medido en coordenadas
  * del elemento <video> (CSS px), a píxeles reales del vídeo
@@ -74,11 +90,12 @@ export function mapObjectCoverRect(
   elementHeight: number,
   frameInElement: Rect,
 ): Rect {
-  const scale = Math.max(elementWidth / videoWidth, elementHeight / videoHeight);
-  const shownW = videoWidth * scale;
-  const shownH = videoHeight * scale;
-  const offsetX = (elementWidth - shownW) / 2;
-  const offsetY = (elementHeight - shownH) / 2;
+  const { scale, offsetX, offsetY } = objectCoverGeometry(
+    videoWidth,
+    videoHeight,
+    elementWidth,
+    elementHeight,
+  );
   return {
     x: Math.max(0, (frameInElement.x - offsetX) / scale),
     y: Math.max(0, (frameInElement.y - offsetY) / scale),
@@ -102,11 +119,12 @@ export function mapObjectCoverPoint(
   elementHeight: number,
   point: QuadPoint,
 ): QuadPoint {
-  const scale = Math.max(elementWidth / videoWidth, elementHeight / videoHeight);
-  const shownW = videoWidth * scale;
-  const shownH = videoHeight * scale;
-  const offsetX = (elementWidth - shownW) / 2;
-  const offsetY = (elementHeight - shownH) / 2;
+  const { scale, offsetX, offsetY } = objectCoverGeometry(
+    videoWidth,
+    videoHeight,
+    elementWidth,
+    elementHeight,
+  );
   return {
     x: Math.max(0, (point.x - offsetX) / scale),
     y: Math.max(0, (point.y - offsetY) / scale),
@@ -229,11 +247,14 @@ function sampleBilinear(image: RgbImage, x: number, y: number): [number, number,
   const p01 = (y1 * w + x0) * 4;
   const p11 = (y1 * w + x1) * 4;
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-  return [
-    lerp(lerp(d[p00] ?? 0, d[p10] ?? 0, fx), lerp(d[p01] ?? 0, d[p11] ?? 0, fx), fy),
-    lerp(lerp(d[p00 + 1] ?? 0, d[p10 + 1] ?? 0, fx), lerp(d[p01 + 1] ?? 0, d[p11 + 1] ?? 0, fx), fy),
-    lerp(lerp(d[p00 + 2] ?? 0, d[p10 + 2] ?? 0, fx), lerp(d[p01 + 2] ?? 0, d[p11 + 2] ?? 0, fx), fy),
-  ];
+  // Un canal: interpolación bilineal entre los 4 píxeles vecinos.
+  const channel = (c: number) =>
+    lerp(
+      lerp(d[p00 + c] ?? 0, d[p10 + c] ?? 0, fx),
+      lerp(d[p01 + c] ?? 0, d[p11 + c] ?? 0, fx),
+      fy,
+    );
+  return [channel(0), channel(1), channel(2)];
 }
 
 /**
@@ -546,6 +567,11 @@ export interface FuzzyTitleEntry {
   normalizedEs?: string;
 }
 
+/** Similitud Levenshtein normalizada (0..1): 1 = idénticos. */
+function levenshteinSimilarity(a: string, b: string): number {
+  return Math.max(0, 1 - levenshtein(a, b) / Math.max(a.length, b.length));
+}
+
 /** Cruza un texto OCR contra el índice normalizado ES/EN (trigramas + Levenshtein). */
 export function matchTitleFuzzy(
   ocrText: string,
@@ -562,10 +588,7 @@ export function matchTitleFuzzy(
     const scoreEn = Math.max(
       fuzzyTitleScore(queryNorm, entry.normalizedEn),
       // El Levenshtein puro ayuda con errores de 1-2 caracteres del OCR.
-      Math.max(
-        0,
-        1 - levenshtein(queryNorm, entry.normalizedEn) / Math.max(queryNorm.length, entry.normalizedEn.length),
-      ),
+      levenshteinSimilarity(queryNorm, entry.normalizedEn),
     );
     const scoreEs = entry.normalizedEs
       ? fuzzyTitleScore(queryNorm, entry.normalizedEs)
@@ -775,18 +798,13 @@ export function findSetCodeMatches(
   limit = 8,
 ): SetCodeEntry[] {
   if (queryNorm.length < 2) return [];
-  const out: SetCodeEntry[] = [];
+  // Una sola pasada: primero los prefijos (en orden) y luego los que
+  // "contienen" (en orden), hasta `limit` en total.
+  const prefix: SetCodeEntry[] = [];
+  const contains: SetCodeEntry[] = [];
   for (const e of entries) {
-    if (e.norm.startsWith(queryNorm)) {
-      out.push(e);
-      if (out.length >= limit) return out;
-    }
+    if (e.norm.startsWith(queryNorm)) prefix.push(e);
+    else if (e.norm.includes(queryNorm)) contains.push(e);
   }
-  for (const e of entries) {
-    if (!e.norm.startsWith(queryNorm) && e.norm.includes(queryNorm)) {
-      out.push(e);
-      if (out.length >= limit) break;
-    }
-  }
-  return out;
+  return [...prefix, ...contains].slice(0, limit);
 }

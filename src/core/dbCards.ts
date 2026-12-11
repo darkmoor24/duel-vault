@@ -13,10 +13,16 @@ import {
 } from './types';
 import {
   DuplicateCardError,
+  assertCardExists,
+  assertDeckExists,
+  assertIntegerAtLeast,
   broadcast,
   bumpChangesInTx,
+  deleteAllByIndex,
   getDb,
   getFuzzyCache,
+  getOrCreate,
+  moveCopiesTo,
   setFuzzyCache,
 } from './dbConnection';
 
@@ -57,9 +63,7 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
   const normalizedName = assertNonEmptyNormalized(trimmedName, 'Nombre de carta');
   const { aliases, normalizedAliases } = normalizeAliases(input.aliases ?? [], normalizedName);
   const addCopies = input.addPhysicalCopies ?? 0;
-  if (!Number.isInteger(addCopies) || addCopies < 0) {
-    throw new Error('La cantidad de copias físicas debe ser un entero mayor o igual a 0.');
-  }
+  assertIntegerAtLeast(addCopies, 0, 'La cantidad de copias físicas debe ser un entero mayor o igual a 0.');
   if (input.mediaBlob && input.mediaBlob.type !== 'image/jpeg') {
     throw new Error('Las fotos de cartas deben estar en formato image/jpeg.');
   }
@@ -78,22 +82,22 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
   const aliasIdx = cardsStore.index('by-normalizedAlias');
 
   if (targetDeckId !== BINDER_LOCATION) {
-    const targetDeck = await tx.objectStore('decks').get(targetDeckId);
-    if (!targetDeck) {
-      throw new Error('El mazo destino seleccionado no existe.');
-    }
+    await assertDeckExists(tx.objectStore('decks'), targetDeckId, 'El mazo destino seleccionado no existe.');
   }
 
+  const assertTermFree = async (
+    index: { get(term: string): Promise<CardRecord | undefined> },
+    term: string,
+  ): Promise<void> => {
+    const found = await index.get(term);
+    if (found && found.id !== cardId) {
+      throw new DuplicateCardError(found, term);
+    }
+  };
   const allTerms = [normalizedName, ...normalizedAliases];
   for (const term of allTerms) {
-    const byName = await nameIdx.get(term);
-    if (byName && byName.id !== cardId) {
-      throw new DuplicateCardError(byName, term);
-    }
-    const byAlias = await aliasIdx.get(term);
-    if (byAlias && byAlias.id !== cardId) {
-      throw new DuplicateCardError(byAlias, term);
-    }
+    await assertTermFree(nameIdx, term);
+    await assertTermFree(aliasIdx, term);
   }
 
   const existing = await cardsStore.get(cardId);
@@ -148,19 +152,8 @@ export async function deleteCard(cardId: string): Promise<void> {
   await tx.objectStore('cards').delete(cardId);
   await tx.objectStore('card_media').delete(cardId);
 
-  const copiesIdx = tx.objectStore('physical_copies').index('by-card');
-  let copyCursor = await copiesIdx.openCursor(cardId);
-  while (copyCursor) {
-    await copyCursor.delete();
-    copyCursor = await copyCursor.continue();
-  }
-
-  const slotsIdx = tx.objectStore('deck_slots').index('by-card');
-  let slotCursor = await slotsIdx.openCursor(cardId);
-  while (slotCursor) {
-    await slotCursor.delete();
-    slotCursor = await slotCursor.continue();
-  }
+  await deleteAllByIndex(tx.objectStore('physical_copies').index('by-card'), cardId);
+  await deleteAllByIndex(tx.objectStore('deck_slots').index('by-card'), cardId);
 
   await bumpChangesInTx(tx.objectStore('app_state'));
   await tx.done;
@@ -195,11 +188,7 @@ export async function listCardsWithLocations(): Promise<CardWithLocationSummary[
 
   for (const copy of copies) {
     totalByCard.set(copy.cardId, (totalByCard.get(copy.cardId) ?? 0) + 1);
-    let locMap = copiesByCard.get(copy.cardId);
-    if (!locMap) {
-      locMap = new Map<string, number>();
-      copiesByCard.set(copy.cardId, locMap);
-    }
+    const locMap = getOrCreate(copiesByCard, copy.cardId, () => new Map<string, number>());
     locMap.set(copy.locationDeckId, (locMap.get(copy.locationDeckId) ?? 0) + 1);
   }
 
@@ -294,17 +283,13 @@ export async function addPhysicalCopies(
   count: number,
   locationDeckId = BINDER_LOCATION,
 ): Promise<void> {
-  if (!Number.isInteger(count) || count < 1) {
-    throw new Error('La cantidad de copias a agregar debe ser >= 1.');
-  }
+  assertIntegerAtLeast(count, 1, 'La cantidad de copias a agregar debe ser >= 1.');
   const db = await getDb();
   const now = Date.now();
   const tx = db.transaction(['cards', 'decks', 'physical_copies', 'app_state'], 'readwrite');
-  const card = await tx.objectStore('cards').get(cardId);
-  if (!card) throw new Error('La carta no existe.');
+  await assertCardExists(tx.objectStore('cards'), cardId);
   if (locationDeckId !== BINDER_LOCATION) {
-    const deck = await tx.objectStore('decks').get(locationDeckId);
-    if (!deck) throw new Error('El mazo destino no existe.');
+    await assertDeckExists(tx.objectStore('decks'), locationDeckId, 'El mazo destino no existe.');
   }
   const copiesStore = tx.objectStore('physical_copies');
   for (let i = 0; i < count; i++) {
@@ -318,9 +303,7 @@ export async function removePhysicalCopiesFromBinder(
   cardId: string,
   count: number,
 ): Promise<number> {
-  if (!Number.isInteger(count) || count < 1) {
-    throw new Error('La cantidad a quitar debe ser >= 1.');
-  }
+  assertIntegerAtLeast(count, 1, 'La cantidad a quitar debe ser >= 1.');
   const db = await getDb();
   const tx = db.transaction(['physical_copies', 'app_state'], 'readwrite');
   const copiesStore = tx.objectStore('physical_copies');
@@ -345,27 +328,19 @@ export async function movePhysicalCopies(
   toDeckId: string,
   count: number,
 ): Promise<number> {
-  if (!Number.isInteger(count) || count < 1) {
-    throw new Error('La cantidad a mover debe ser >= 1.');
-  }
+  assertIntegerAtLeast(count, 1, 'La cantidad a mover debe ser >= 1.');
   if (fromDeckId === toDeckId) return 0;
 
   const db = await getDb();
   const now = Date.now();
   const tx = db.transaction(['decks', 'physical_copies', 'app_state'], 'readwrite');
   if (toDeckId !== BINDER_LOCATION) {
-    const deck = await tx.objectStore('decks').get(toDeckId);
-    if (!deck) throw new Error('El mazo destino no existe.');
+    await assertDeckExists(tx.objectStore('decks'), toDeckId, 'El mazo destino no existe.');
   }
   const copiesStore = tx.objectStore('physical_copies');
   const candidates = await copiesStore.index('by-card-location').getAll([cardId, fromDeckId]);
   const toMove = Math.min(count, candidates.length);
-  for (let i = 0; i < toMove; i++) {
-    const copy = candidates[i];
-    if (copy) {
-      await copiesStore.put({ ...copy, locationDeckId: toDeckId, updatedAt: now });
-    }
-  }
+  await moveCopiesTo(copiesStore, candidates, toMove, toDeckId, now);
   if (toMove > 0) {
     await bumpChangesInTx(tx.objectStore('app_state'));
   }

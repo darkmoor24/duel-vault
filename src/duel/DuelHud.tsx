@@ -1,3 +1,4 @@
+import type React from 'react';
 import {
   ChevronRightIcon,
   CoinIcon,
@@ -13,6 +14,11 @@ import {
 import type { DuelAudioSettings, DuelSessionState } from '../core/types';
 import { PHASE_FULL_LABELS, formatTimerClock } from './duelUi';
 import { IconRingButton } from './duelPrimitives';
+
+/** One cluster of dock buttons (coin/dice, undo/reset, mute/options). */
+function DockGroup({ children }: { children: React.ReactNode }) {
+  return <div className="flex items-center gap-1.5 shrink-0">{children}</div>;
+}
 
 export function DuelPhaseBar({
   session,
@@ -172,7 +178,7 @@ export function DuelDock({
       <div className="cyber-dock inline-flex items-center gap-1.5 rounded-2xl px-2 py-1.5 overflow-x-auto no-scrollbar max-w-full">
 
         {/* Lanzar moneda & Lanzar dado */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <DockGroup>
           <IconRingButton
             id="duel-coin-btn"
             onClick={() => onCoin()}
@@ -190,10 +196,10 @@ export function DuelDock({
           >
             <DiceIcon className="w-4 h-4" />
           </IconRingButton>
-        </div>
+        </DockGroup>
 
         {/* Undo & Reset */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <DockGroup>
           <IconRingButton
             id="duel-undo-btn"
             onClick={() => onUndo()}
@@ -213,10 +219,10 @@ export function DuelDock({
           >
             <ResetIcon className="w-4 h-4" />
           </IconRingButton>
-        </div>
+        </DockGroup>
 
         {/* Mute + Opciones de Duelo */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <DockGroup>
           <IconRingButton
             id="duel-mute-btn"
             onClick={() => commitAudio({ ...audio, muted: !audio.muted })}
@@ -235,7 +241,7 @@ export function DuelDock({
           >
             <ToolsSlidersIcon className="w-4 h-4 shrink-0" />
           </IconRingButton>
-        </div>
+        </DockGroup>
       </div>
     </footer>
   );

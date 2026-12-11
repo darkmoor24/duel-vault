@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   getAppState,
   importBackupZip,
@@ -8,12 +9,65 @@ import {
 import { activateLicense, getStoredLicense } from '../core/licensing';
 import type { LicenseState, MetaState } from '../core/types';
 import { CloseIcon } from './Icons';
+import {
+  UI_SCALE_DEFAULT_PX,
+  UI_SCALE_PRESETS,
+  applyUiScalePx,
+  readUiScalePx,
+} from './uiScale';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   onDataRestored?: () => void;
   onLicenseChanged?: () => void;
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback;
+}
+
+// Capa de fondo de un modal: cierra solo al pulsar fuera del contenido.
+function ModalOverlay({
+  className,
+  onBackdropClick,
+  children,
+}: {
+  className: string;
+  onBackdropClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={className}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onBackdropClick();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+// Botón de cierre circular usado en la cabecera del modal y del diálogo Acerca de.
+function ModalCloseButton({
+  label,
+  onClick,
+  small = false,
+}: {
+  label: string;
+  onClick: () => void;
+  small?: boolean;
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} className="cyber-ring-btn-sm">
+      <span
+        className={`${small ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-900 flex items-center justify-center text-slate-300 hover:text-white`}
+      >
+        <CloseIcon className={small ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+      </span>
+    </button>
+  );
 }
 
 export async function shareOrDownloadBlob(
@@ -63,29 +117,12 @@ export function SettingsModal({
   const [licenseInput, setLicenseInput] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [uiSizePx, setUiSizePx] = useState<number>(() => {
-    try {
-      const saved = globalThis.localStorage?.getItem('duel-vault-ui-scale-v1');
-      if (saved) {
-        const presetMap: Record<string, number> = { sm: 14, md: 16, lg: 18 };
-        const px = presetMap[saved] ?? Number(saved);
-        if (Number.isFinite(px) && px >= 12 && px <= 22) return px;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return 16;
-  });
+  const [uiSizePx, setUiSizePx] = useState<number>(
+    () => readUiScalePx() ?? UI_SCALE_DEFAULT_PX,
+  );
 
   const handleUiSizeChange = (nextPx: number) => {
-    const clamped = Math.max(12, Math.min(22, nextPx));
-    setUiSizePx(clamped);
-    document.documentElement.style.fontSize = `${clamped}px`;
-    try {
-      globalThis.localStorage?.setItem('duel-vault-ui-scale-v1', String(clamped));
-    } catch {
-      // Ignore storage errors
-    }
+    setUiSizePx(applyUiScalePx(nextPx));
   };
 
   useEffect(() => {
@@ -111,7 +148,7 @@ export function SettingsModal({
         `Listo (${(res.sizeBytes / 1024).toFixed(1)} KB): ${res.cardCount} cartas, ${res.deckCount} mazos, ${res.mediaCount} archivos.`,
       );
     } catch (err) {
-      setBackupMsg(err instanceof Error ? err.message : 'Error preparando respaldo.');
+      setBackupMsg(errorMessage(err, 'Error preparando respaldo.'));
     } finally {
       setBusy(false);
     }
@@ -129,7 +166,7 @@ export function SettingsModal({
       setPrepared(null);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      setBackupMsg(err instanceof Error ? err.message : 'No se pudo exportar.');
+      setBackupMsg(errorMessage(err, 'No se pudo exportar.'));
     }
   };
 
@@ -146,7 +183,7 @@ export function SettingsModal({
       );
       onDataRestored?.();
     } catch (err) {
-      setBackupMsg(err instanceof Error ? err.message : 'Error al importar respaldo ZIP.');
+      setBackupMsg(errorMessage(err, 'Error al importar respaldo ZIP.'));
     } finally {
       setBusy(false);
     }
@@ -166,27 +203,16 @@ export function SettingsModal({
   };
 
   return (
-    <div
+    <ModalOverlay
       className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onBackdropClick={onClose}
     >
       <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h2 className="font-black text-base tracking-wide text-slate-100">
             Respaldo y Licencia
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar ajustes"
-            className="cyber-ring-btn-sm"
-          >
-            <span className="w-8 h-8 rounded-full bg-zinc-900 flex items-center justify-center text-slate-300 hover:text-white">
-              <CloseIcon className="w-4 h-4" />
-            </span>
-          </button>
+          <ModalCloseButton label="Cerrar ajustes" onClick={onClose} />
         </div>
 
         {/* Tamaño de interfaz (presets + deslizador personalizado) */}
@@ -198,13 +224,7 @@ export function SettingsModal({
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                [14, 'Compacto'],
-                [16, 'Normal'],
-                [18, 'Grande'],
-              ] as const
-            ).map(([px, label]) => (
+            {UI_SCALE_PRESETS.map(({ px, label }) => (
               <button
                 key={px}
                 type="button"
@@ -368,25 +388,18 @@ export function SettingsModal({
       </div>
 
       {aboutOpen && (
-        <div
+        <ModalOverlay
           className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setAboutOpen(false);
-          }}
+          onBackdropClick={() => setAboutOpen(false)}
         >
           <div className="cyber-drawer w-full max-w-xs border border-zinc-700 rounded-2xl p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
               <h3 className="font-black text-sm text-slate-100">Acerca de</h3>
-              <button
-                type="button"
+              <ModalCloseButton
+                label="Cerrar acerca de"
                 onClick={() => setAboutOpen(false)}
-                aria-label="Cerrar acerca de"
-                className="cyber-ring-btn-sm"
-              >
-                <span className="w-7 h-7 rounded-full bg-zinc-900 flex items-center justify-center text-slate-300 hover:text-white">
-                  <CloseIcon className="w-3.5 h-3.5" />
-                </span>
-              </button>
+                small
+              />
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               Duel Vault v2 es una herramienta independiente para juegos de cartas coleccionables.
@@ -397,8 +410,8 @@ export function SettingsModal({
               Licencias de terceros: componentes de código abierto bajo Licencia MIT.
             </p>
           </div>
-        </div>
+        </ModalOverlay>
       )}
-    </div>
+    </ModalOverlay>
   );
 }

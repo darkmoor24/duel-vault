@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   setDeckSlot,
   type CardPhysicalSummary,
@@ -5,6 +6,28 @@ import {
 } from '../core/db';
 import type { AssemblePlan, CardZone, CopyAction } from '../core/types';
 import { CardThumb } from './CardThumb';
+import { ModalOverlay, QtySelector, errorMessage } from './vaultShared';
+
+interface CopyActionRadioProps {
+  checked: boolean;
+  onChange: () => void;
+  children: ReactNode;
+}
+
+/** Opción de radio para elegir qué hacer con las copias físicas al agregar. */
+function CopyActionRadio({ checked, onChange, children }: CopyActionRadioProps) {
+  return (
+    <label className="flex items-center gap-2">
+      <input
+        type="radio"
+        name="pickCopyAction"
+        checked={checked}
+        onChange={onChange}
+      />
+      {children}
+    </label>
+  );
+}
 
 export function DeckAddCardModal({
   deckId,
@@ -42,11 +65,9 @@ export function DeckAddCardModal({
   onError: (msg: string) => void;
 }) {
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalOverlay
+      className="bg-black/80 items-end sm:items-center p-0 sm:p-4"
+      onClose={onClose}
     >
       <div className="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-zinc-900 border-t sm:border border-zinc-700 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 safe-pb text-xs">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
@@ -112,53 +133,37 @@ export function DeckAddCardModal({
                     ...(pickedSummary.inBinder > 0 ? [`Carpeta (×${pickedSummary.inBinder})`] : []),
                   ].join(' · ') || 'Ninguna copia física registrada'}
                 </p>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name="pickCopyAction"
-                    checked={pickedAction === 'none'}
-                    onChange={() => setPickedAction('none')}
-                  />
+                <CopyActionRadio
+                  checked={pickedAction === 'none'}
+                  onChange={() => setPickedAction('none')}
+                >
                   Solo añadir a decklist (marcar Ausente si está en otro mazo)
-                </label>
+                </CopyActionRadio>
                 {pickedSummary.inBinder > 0 && (
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="pickCopyAction"
-                      checked={pickedAction === 'pull-from-binder'}
-                      onChange={() => setPickedAction('pull-from-binder')}
-                    />
+                  <CopyActionRadio
+                    checked={pickedAction === 'pull-from-binder'}
+                    onChange={() => setPickedAction('pull-from-binder')}
+                  >
                     Traer desde Carpeta ({pickedSummary.inBinder} disp.)
-                  </label>
+                  </CopyActionRadio>
                 )}
-                <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name="pickCopyAction"
-                    checked={pickedAction === 'add-new-copies'}
-                    onChange={() => setPickedAction('add-new-copies')}
-                  />
+                <CopyActionRadio
+                  checked={pickedAction === 'add-new-copies'}
+                  onChange={() => setPickedAction('add-new-copies')}
+                >
                   Sumar +{pickedQty} copia(s) nueva(s) a mi colección
-                </label>
+                </CopyActionRadio>
               </div>
             )}
 
             <div className="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-xl p-2.5">
               <span className="font-semibold">Copias en zona {activeZone}:</span>
-              <div className="flex gap-1.5">
-                {[1, 2, 3].map((n) => (
-                  <button
-                    key={n}
-                    onClick={() => setPickedQty(n)}
-                    className={`w-9 h-8 rounded-lg font-bold ${
-                      pickedQty === n ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-800'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
+              <QtySelector
+                options={[1, 2, 3]}
+                value={pickedQty}
+                onSelect={setPickedQty}
+                buttonClassName="w-9 h-8"
+              />
             </div>
 
             <button
@@ -174,7 +179,7 @@ export function DeckAddCardModal({
                   onClose();
                   await onConfirmed();
                 } catch (err) {
-                  onError(err instanceof Error ? err.message : 'Error agregando carta.');
+                  onError(errorMessage(err, 'Error agregando carta.'));
                   onClose();
                 }
               }}
@@ -185,7 +190,7 @@ export function DeckAddCardModal({
           </div>
         )}
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 
@@ -205,12 +210,7 @@ export function DeckAssembleModal({
   onConfirm: () => void;
 }) {
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalOverlay className="bg-black/80 items-center p-4" onClose={onClose}>
       <div className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-2xl p-4 flex flex-col gap-3 text-xs">
         <h3 className="font-bold text-sm">Armar &ldquo;{deckName}&rdquo;</h3>
 
@@ -261,6 +261,6 @@ export function DeckAssembleModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

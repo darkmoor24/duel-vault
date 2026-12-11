@@ -39,7 +39,8 @@ export function displayCardName(
   nameEs?: string | null,
   matchedLang?: 'en' | 'es',
 ): string {
-  if (matchedLang === 'es') return nameEs ?? name;
+  // Solo el inglés fuerza el nombre EN; en español o sin idioma detectado
+  // se muestra el ES si existe, si no el inglés.
   if (matchedLang === 'en') return name;
   return nameEs ?? name;
 }

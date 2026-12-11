@@ -2,6 +2,63 @@ import type React from 'react';
 import { CROSS_LAYOUTS, SHARD_LAYOUTS, type CombatVfxState } from './duelUi';
 
 /**
+ * Shared stage wrapper for the transient combat VFX: same positioning and
+ * stacking for damage / halve / heal, only the extra tone class differs.
+ */
+function VfxStage({
+  vfxKey,
+  className = '',
+  children,
+}: {
+  vfxKey: number;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      key={vfxKey}
+      className={`pointer-events-none absolute inset-0 z-20 overflow-hidden ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Floating LP delta label shown over the VFX (e.g. -1200 / +800). */
+const VFX_AMOUNT_TONES = {
+  damage: 'text-rose-200 drop-shadow-[0_3px_14px_rgba(244,63,94,1)] animate-float-damage',
+  halve: 'text-amber-200 drop-shadow-[0_3px_16px_rgba(244,63,94,1)] animate-float-damage',
+  heal: 'text-emerald-100 drop-shadow-[0_4px_16px_rgba(16,185,129,1)] animate-float-heal',
+} as const;
+
+function VfxAmount({
+  sign,
+  amount,
+  tone,
+}: {
+  sign: '+' | '-';
+  amount: number;
+  tone: keyof typeof VFX_AMOUNT_TONES;
+}) {
+  return (
+    <div
+      className={`absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl tabular-nums ${VFX_AMOUNT_TONES[tone]}`}
+    >
+      {sign}
+      {amount}
+    </div>
+  );
+}
+
+/** Lightning bolt paths: the same bolt is drawn 3 times (bloom / corona / core). */
+const BOLT_MAIN_PATH =
+  'M166 2 L156 14 L161 24 L147 36 L151 45 L128 54 L114 50 L102 56 L86 52 L72 64 L76 74 L58 84 L54 96 L42 106 L34 119';
+const BOLT_BRANCH_PATH =
+  'M147 36 L126 30 L114 20 L98 18 L84 8 M102 56 L118 68 L113 80 L132 90 L146 106 M72 64 L50 56 L36 62 L18 54';
+const BOLT_TWIG_PATH =
+  'M156 14 L172 22 L184 34 M128 54 L138 42 L150 38 M118 68 L134 64 L152 72 M58 84 L40 82 L24 92 M86 52 L80 38 L66 30 M113 80 L102 94 L94 112';
+
+/**
  * Persistent 3D Shattered Glass Frame modeled on translucent beveled glass shards
  * jutting inward from panel borders while keeping the center LP readout unobstructed.
  * Scales progressively across damageSeverity 1 (<=6000), 2 (<=4000), 3 (<=2000 critical).
@@ -17,6 +74,11 @@ export function PersistentDamageCracks({
   const isCritical = damageSeverity === 3;
   const edgeTint = isCritical ? '#fda4af' : '#67e8f9';
   const rimGlow = isCritical ? '#f43f5e' : '#38bdf8';
+  const shardA = `url(#glassShardA-${idx})`;
+  const shardB = `url(#glassShardB-${idx})`;
+  const bevel = `url(#glassBevel-${idx})`;
+  const shadow = `url(#glassShadow-${idx})`;
+  const rimGlowFilter = `url(#glassRimGlow-${idx})`;
 
   return (
     <svg
@@ -53,14 +115,14 @@ export function PersistentDamageCracks({
       </defs>
 
       {/* Stage 1: Top-Left & Bottom-Right 3D Glass Shards + Fine Stress Cracks */}
-      <g filter={`url(#glassShadow-${idx})`}>
+      <g filter={shadow}>
         {/* Top-left shards */}
-        <polygon points="0,0 42,0 24,22 0,14" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.2" strokeLinejoin="bevel" />
-        <polygon points="0,12 28,24 14,46 0,38" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.05" strokeLinejoin="bevel" />
-        <polygon points="28,0 58,0 44,18 24,14" fill={`url(#glassShardB-${idx})`} stroke={edgeTint} strokeOpacity="0.65" strokeWidth="0.8" />
+        <polygon points="0,0 42,0 24,22 0,14" fill={shardA} stroke={bevel} strokeWidth="1.2" strokeLinejoin="bevel" />
+        <polygon points="0,12 28,24 14,46 0,38" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
+        <polygon points="28,0 58,0 44,18 24,14" fill={shardB} stroke={edgeTint} strokeOpacity="0.65" strokeWidth="0.8" />
         {/* Bottom-right shards */}
-        <polygon points="200,120 156,120 176,96 200,104" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.2" strokeLinejoin="bevel" />
-        <polygon points="200,106 172,94 188,72 200,80" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.05" strokeLinejoin="bevel" />
+        <polygon points="200,120 156,120 176,96 200,104" fill={shardA} stroke={bevel} strokeWidth="1.2" strokeLinejoin="bevel" />
+        <polygon points="200,106 172,94 188,72 200,80" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
       </g>
       {/* Delicate hairline glass fractures */}
       <g fill="none" stroke="#ffffff" strokeOpacity="0.65" strokeLinecap="round">
@@ -71,16 +133,16 @@ export function PersistentDamageCracks({
       {/* Stage 2: Top-Right, Bottom-Left & Side Perimeter Shards */}
       {damageSeverity >= 2 && (
         <>
-          <g filter={`url(#glassShadow-${idx})`}>
+          <g filter={shadow}>
             {/* Top-right shards */}
-            <polygon points="200,0 154,0 174,24 200,16" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="200,16 172,26 186,52 200,44" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.05" strokeLinejoin="bevel" />
+            <polygon points="200,0 154,0 174,24 200,16" fill={shardA} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
+            <polygon points="200,16 172,26 186,52 200,44" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
             {/* Bottom-left shards */}
-            <polygon points="0,120 46,120 26,96 0,104" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="0,104 28,94 14,68 0,76" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.05" strokeLinejoin="bevel" />
+            <polygon points="0,120 46,120 26,96 0,104" fill={shardA} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
+            <polygon points="0,104 28,94 14,68 0,76" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
             {/* Mid-side glass wedges */}
-            <polygon points="0,42 22,54 4,66" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="0.95" />
-            <polygon points="200,48 176,60 196,74" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="0.95" />
+            <polygon points="0,42 22,54 4,66" fill={shardA} stroke={bevel} strokeWidth="0.95" />
+            <polygon points="200,48 176,60 196,74" fill={shardA} stroke={bevel} strokeWidth="0.95" />
           </g>
           <g fill="none" stroke="#ffffff" strokeOpacity="0.6" strokeLinecap="round">
             <path d="M174 24 L152 34 M26 96 L48 86 M22 54 L36 58 M176 60 L162 56" strokeWidth="0.6" />
@@ -91,15 +153,15 @@ export function PersistentDamageCracks({
       {/* Stage 3: Dense Top/Bottom Center Teeth + Glowing Critical Refraction Edges */}
       {isCritical && (
         <>
-          <g filter={`url(#glassShadow-${idx})`}>
+          <g filter={shadow}>
             {/* Top jagged glass teeth */}
-            <polygon points="56,0 84,0 74,24 62,14" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="84,0 116,0 98,28 88,16" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.3" strokeLinejoin="bevel" />
-            <polygon points="118,0 152,0 134,22 122,12" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.15" strokeLinejoin="bevel" />
+            <polygon points="56,0 84,0 74,24 62,14" fill={shardA} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
+            <polygon points="84,0 116,0 98,28 88,16" fill={shardB} stroke={bevel} strokeWidth="1.3" strokeLinejoin="bevel" />
+            <polygon points="118,0 152,0 134,22 122,12" fill={shardA} stroke={bevel} strokeWidth="1.15" strokeLinejoin="bevel" />
             {/* Bottom jagged glass teeth */}
-            <polygon points="48,120 78,120 66,94 54,106" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="80,120 118,120 102,90 88,104" fill={`url(#glassShardA-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.35" strokeLinejoin="bevel" />
-            <polygon points="120,120 156,120 138,94 126,108" fill={`url(#glassShardB-${idx})`} stroke={`url(#glassBevel-${idx})`} strokeWidth="1.2" strokeLinejoin="bevel" />
+            <polygon points="48,120 78,120 66,94 54,106" fill={shardB} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
+            <polygon points="80,120 118,120 102,90 88,104" fill={shardA} stroke={bevel} strokeWidth="1.35" strokeLinejoin="bevel" />
+            <polygon points="120,120 156,120 138,94 126,108" fill={shardB} stroke={bevel} strokeWidth="1.2" strokeLinejoin="bevel" />
           </g>
           {/* Glowing crimson rim refraction along broken glass teeth */}
           <g
@@ -108,7 +170,7 @@ export function PersistentDamageCracks({
             strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="bevel"
-            filter={`url(#glassRimGlow-${idx})`}
+            filter={rimGlowFilter}
             opacity="0.88"
           >
             <path d="M0 14 L24 22 L42 0 M74 24 L98 28 L134 22 L174 24 M0 104 L26 96 L66 94 L102 90 L138 94 L176 96 L200 104" />
@@ -133,10 +195,13 @@ export function CombatVfxOverlay({
   activeVfx: CombatVfxState | null | undefined;
 }) {
   if (!activeVfx) return null;
+  const boltBloom = `url(#boltBloom-${idx})`;
+  const boltCorona = `url(#boltCorona-${idx})`;
+  const boltNode = `url(#boltNode-${idx})`;
 
   if (activeVfx.type === 'damage') {
     return (
-      <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+      <VfxStage vfxKey={activeVfx.key}>
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_58%_44%,rgba(251,113,133,0.46)_0%,rgba(244,63,94,0.2)_45%,transparent_78%)] animate-damage-flash" />
         {/* Impact blast shockwave ring */}
         <div className="absolute left-1/2 top-1/2 w-36 h-36 rounded-full border-[3px] border-amber-300/80 shadow-[0_0_26px_rgba(244,63,94,0.95),inset_0_0_20px_rgba(251,146,60,0.65)] animate-impact-shockwave" />
@@ -160,56 +225,25 @@ export function CombatVfxOverlay({
             </radialGradient>
           </defs>
 
-          <circle cx="166" cy="6" r="22" fill={`url(#boltNode-${idx})`} className="animate-lightning-afterglow" />
-          <circle cx="102" cy="56" r="24" fill={`url(#boltNode-${idx})`} className="animate-lightning-afterglow" />
-          <circle cx="54" cy="96" r="16" fill={`url(#boltNode-${idx})`} className="animate-lightning-afterglow" />
+          <circle cx="166" cy="6" r="22" fill={boltNode} className="animate-lightning-afterglow" />
+          <circle cx="102" cy="56" r="24" fill={boltNode} className="animate-lightning-afterglow" />
+          <circle cx="54" cy="96" r="16" fill={boltNode} className="animate-lightning-afterglow" />
 
-          <g fill="none" strokeLinecap="round" strokeLinejoin="round" filter={`url(#boltBloom-${idx})`} opacity="0.88">
-            <path
-              d="M166 2 L156 14 L161 24 L147 36 L151 45 L128 54 L114 50 L102 56 L86 52 L72 64 L76 74 L58 84 L54 96 L42 106 L34 119"
-              stroke="#f43f5e"
-              strokeWidth="6.5"
-            />
-            <path
-              d="M147 36 L126 30 L114 20 L98 18 L84 8 M102 56 L118 68 L113 80 L132 90 L146 106 M72 64 L50 56 L36 62 L18 54"
-              stroke="#fb923c"
-              strokeWidth="3.6"
-            />
+          <g fill="none" strokeLinecap="round" strokeLinejoin="round" filter={boltBloom} opacity="0.88">
+            <path d={BOLT_MAIN_PATH} stroke="#f43f5e" strokeWidth="6.5" />
+            <path d={BOLT_BRANCH_PATH} stroke="#fb923c" strokeWidth="3.6" />
           </g>
 
-          <g fill="none" strokeLinecap="round" strokeLinejoin="round" filter={`url(#boltCorona-${idx})`} opacity="0.96">
-            <path
-              d="M166 2 L156 14 L161 24 L147 36 L151 45 L128 54 L114 50 L102 56 L86 52 L72 64 L76 74 L58 84 L54 96 L42 106 L34 119"
-              stroke="#fda4af"
-              strokeWidth="2.8"
-            />
-            <path
-              d="M147 36 L126 30 L114 20 L98 18 L84 8 M102 56 L118 68 L113 80 L132 90 L146 106 M72 64 L50 56 L36 62 L18 54"
-              stroke="#fde68a"
-              strokeWidth="1.5"
-            />
-            <path
-              d="M156 14 L172 22 L184 34 M128 54 L138 42 L150 38 M118 68 L134 64 L152 72 M58 84 L40 82 L24 92 M86 52 L80 38 L66 30 M113 80 L102 94 L94 112"
-              stroke="#fda4af"
-              strokeWidth="0.95"
-            />
+          <g fill="none" strokeLinecap="round" strokeLinejoin="round" filter={boltCorona} opacity="0.96">
+            <path d={BOLT_MAIN_PATH} stroke="#fda4af" strokeWidth="2.8" />
+            <path d={BOLT_BRANCH_PATH} stroke="#fde68a" strokeWidth="1.5" />
+            <path d={BOLT_TWIG_PATH} stroke="#fda4af" strokeWidth="0.95" />
           </g>
 
           <g fill="none" stroke="#ffffff" strokeLinecap="round" strokeLinejoin="round">
-            <path
-              d="M166 2 L156 14 L161 24 L147 36 L151 45 L128 54 L114 50 L102 56 L86 52 L72 64 L76 74 L58 84 L54 96 L42 106 L34 119"
-              strokeWidth="1.35"
-            />
-            <path
-              d="M147 36 L126 30 L114 20 L98 18 L84 8 M102 56 L118 68 L113 80 L132 90 L146 106 M72 64 L50 56 L36 62 L18 54"
-              strokeWidth="0.72"
-              opacity="0.92"
-            />
-            <path
-              d="M156 14 L172 22 L184 34 M128 54 L138 42 L150 38 M118 68 L134 64 L152 72 M58 84 L40 82 L24 92 M86 52 L80 38 L66 30 M113 80 L102 94 L94 112"
-              strokeWidth="0.4"
-              opacity="0.82"
-            />
+            <path d={BOLT_MAIN_PATH} strokeWidth="1.35" />
+            <path d={BOLT_BRANCH_PATH} strokeWidth="0.72" opacity="0.92" />
+            <path d={BOLT_TWIG_PATH} strokeWidth="0.4" opacity="0.82" />
           </g>
         </svg>
 
@@ -219,32 +253,29 @@ export function CombatVfxOverlay({
             viewBox="0 0 16 16"
             style={
               {
-                top: shard.top,
-                left: shard.left,
-                width: shard.size,
-                height: shard.size,
-                animationDelay: shard.delay,
+                '--shard-top': shard.top,
+                '--shard-left': shard.left,
+                '--shard-size': `${shard.size}px`,
+                '--shard-delay': shard.delay,
                 '--shard-x': shard.x,
                 '--shard-rot': shard.rot,
               } as React.CSSProperties
             }
-            className="absolute opacity-0 animate-shard-fall drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
+            className="vfx-shard absolute opacity-0 animate-shard-fall drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
             aria-hidden="true"
           >
             <polygon points="2,1 14,4 11,14 3,11" fill="#e2e8f0" stroke="#475569" strokeWidth="1" />
           </svg>
         ))}
 
-        <div className="absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl text-rose-200 drop-shadow-[0_3px_14px_rgba(244,63,94,1)] animate-float-damage tabular-nums">
-          -{activeVfx.amount}
-        </div>
-      </div>
+        <VfxAmount sign="-" amount={activeVfx.amount} tone="damage" />
+      </VfxStage>
     );
   }
 
   if (activeVfx.type === 'halve') {
     return (
-      <div key={activeVfx.key} className="pointer-events-none absolute inset-0 z-20 overflow-hidden flex items-center justify-center">
+      <VfxStage vfxKey={activeVfx.key} className="flex items-center justify-center">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(244,63,94,0.42)_0%,rgba(190,18,60,0.16)_50%,transparent_80%)] animate-damage-flash" />
         <svg viewBox="0 0 120 120" className="w-36 h-36 sm:w-44 sm:h-44 overflow-visible drop-shadow-[0_0_20px_rgba(244,63,94,0.95)]" aria-hidden="true">
           {/* Left heart half splitting left */}
@@ -268,43 +299,47 @@ export function CombatVfxOverlay({
           <circle cx="62" cy="98" r="3.5" fill="#fb7185" className="animate-heart-drip delay-220" />
           <circle cx="79" cy="102" r="4" fill="#f43f5e" className="animate-heart-drip delay-170" />
         </svg>
-        <div className="absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl text-amber-200 drop-shadow-[0_3px_16px_rgba(244,63,94,1)] animate-float-damage tabular-nums">
-          -{activeVfx.amount}
-        </div>
-      </div>
+        <VfxAmount sign="-" amount={activeVfx.amount} tone="halve" />
+      </VfxStage>
     );
   }
 
   return (
-    <div
-      key={activeVfx.key}
-      className="pointer-events-none absolute inset-0 z-20 overflow-hidden heal-vfx-stage"
-    >
+    <VfxStage vfxKey={activeVfx.key} className="heal-vfx-stage">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_62%,rgba(52,211,153,0.42)_0%,rgba(16,185,129,0.16)_48%,transparent_80%)] animate-heal-shimmer" />
       <div className="absolute left-1/2 top-1/2 w-52 h-52 rounded-full border-[3px] border-emerald-300/90 shadow-[0_0_24px_rgba(52,211,153,0.9),inset_0_0_18px_rgba(167,243,208,0.65)] animate-heal-ring-3d" />
       <div className="absolute left-1/2 top-1/2 w-44 h-44 rounded-full border-2 border-amber-200/80 shadow-[0_0_18px_rgba(253,230,138,0.85)] animate-heal-ring-3d delay-130" />
       {[16, 32, 50, 68, 84].map((leftPct, bIdx) => (
         <div
           key={leftPct}
-          style={{ left: `${leftPct}%`, animationDelay: `${bIdx * 65}ms` }}
-          className="absolute bottom-0 w-2 h-28 rounded-full bg-gradient-to-t from-emerald-300/90 via-teal-200/45 to-transparent blur-[1.5px] opacity-0 animate-heal-beam"
+          style={
+            {
+              '--heal-beam-left': `${leftPct}%`,
+              '--heal-beam-delay': `${bIdx * 65}ms`,
+            } as React.CSSProperties
+          }
+          className="vfx-heal-beam absolute bottom-0 w-2 h-28 rounded-full bg-gradient-to-t from-emerald-300/90 via-teal-200/45 to-transparent blur-[1.5px] opacity-0 animate-heal-beam"
         />
       ))}
       {CROSS_LAYOUTS.map((cross, cIdx) => (
         <svg
           key={cIdx}
           viewBox="0 0 24 24"
-          style={{ left: cross.left, bottom: cross.bottom, animationDelay: cross.delay }}
-          className={`absolute ${cross.size} text-emerald-300 opacity-0 animate-cross-float-up drop-shadow-[0_4px_12px_rgba(16,185,129,0.95)]`}
+          style={
+            {
+              '--heal-cross-left': cross.left,
+              '--heal-cross-bottom': cross.bottom,
+              '--heal-cross-delay': cross.delay,
+            } as React.CSSProperties
+          }
+          className={`vfx-heal-cross absolute ${cross.size} text-emerald-300 opacity-0 animate-cross-float-up drop-shadow-[0_4px_12px_rgba(16,185,129,0.95)]`}
           aria-hidden="true"
         >
           <path fill="currentColor" d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z" />
           <path fill="#ffffff" fillOpacity="0.7" d="M11 5.5h2v5.5h5.5v2H13v5.5h-2V13H5.5v-2H11z" />
         </svg>
       ))}
-      <div className="absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl text-emerald-100 drop-shadow-[0_4px_16px_rgba(16,185,129,1)] animate-float-heal tabular-nums">
-        +{activeVfx.amount}
-      </div>
-    </div>
+      <VfxAmount sign="+" amount={activeVfx.amount} tone="heal" />
+    </VfxStage>
   );
 }

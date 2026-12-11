@@ -26,6 +26,14 @@ export interface PlayerStageProps {
   onAdjustCounter: (delta: number, e: React.MouseEvent) => void;
 }
 
+/** Crack severity for the persistent damage overlay: 3 at/below 2000 LP, 2 below 5000, 1 below 8000. */
+function getDamageSeverity(lp: number): 0 | 1 | 2 | 3 {
+  if (lp <= 2000) return 3;
+  if (lp < 5000) return 2;
+  if (lp < 8000) return 1;
+  return 0;
+}
+
 export function PlayerStage({
   idx,
   session,
@@ -58,7 +66,7 @@ export function PlayerStage({
   const countLabel = player.counterLabel || 'Cont.';
   const playerLabel = idx === 0 ? 'J1' : 'J2';
   const pid = idx === 0 ? 'p1' : 'p2';
-  const damageSeverity = player.lp <= 2000 ? 3 : player.lp < 5000 ? 2 : player.lp < 8000 ? 1 : 0;
+  const damageSeverity = getDamageSeverity(player.lp);
 
   const accentColor = isCritical ? '#f43f5e' : player.barColor;
 
@@ -193,13 +201,13 @@ export function PlayerStage({
             <div className="relative h-3.5 w-full bg-zinc-950 overflow-hidden hp-bar-inner">
               {/* Delayed pale-cream catch-up damage trail */}
               <div
-                className="absolute inset-y-0 left-0 bg-amber-100/90 transition-[width] duration-700 ease-out"
-                style={{ width: `${trailPercent}%` }}
+                className="hp-bar-trail absolute inset-y-0 left-0 bg-amber-100/90 transition-[width] duration-700 ease-out"
+                style={{ '--hp-trail-width': `${trailPercent}%` } as React.CSSProperties}
               />
               {/* Active glossy player-colored health fill */}
               <div
-                className="relative h-full transition-[width] duration-200 ease-out hp-bar-fill"
-                style={{ width: `${lpPercent}%` }}
+                className="hp-bar-fill-width relative h-full transition-[width] duration-200 ease-out hp-bar-fill"
+                style={{ '--hp-fill-width': `${lpPercent}%` } as React.CSSProperties}
               >
                 <div className="absolute inset-x-0 top-0 h-[42%] bg-gradient-to-b from-white/45 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 h-[28%] bg-gradient-to-t from-black/35 to-transparent" />

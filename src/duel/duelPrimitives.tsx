@@ -65,6 +65,27 @@ export function ModalHeader({
   );
 }
 
+export function ModalCloseButton({
+  label,
+  onClose,
+}: {
+  label: string;
+  onClose: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClose}
+      aria-label={label}
+      className="cyber-ring-btn-sm"
+    >
+      <span className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-slate-300">
+        <CloseIcon className="w-4 h-4" />
+      </span>
+    </button>
+  );
+}
+
 export function IconRingButton({
   id,
   onClick,
@@ -170,7 +191,11 @@ export function Coin3DView({
         <span className="text-xs tracking-[0.2em] uppercase mt-1">Cara</span>
       </div>
       {COIN_EDGE_SLICES.map((z) => (
-        <div key={z} className="coin-edge-layer" style={{ transform: `translateZ(${z}px)` }} />
+        <div
+          key={z}
+          className="coin-edge-layer coin-edge-z"
+          style={{ '--coin-edge-z': `${z}px` } as React.CSSProperties}
+        />
       ))}
       <div className="coin-face coin-face-back coin-rim-silver flex flex-col items-center justify-center text-slate-950 font-black">
         <CounterCrystalIcon className="w-8 h-8" />

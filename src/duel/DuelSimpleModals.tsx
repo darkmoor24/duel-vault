@@ -1,6 +1,35 @@
+import type React from 'react';
 import { SwordsIcon } from '../shell/Icons';
 import { CUBE_FACE_ROTATIONS, DieFaceSvg, type DuelSummaryStats } from './duelUi';
 import { Coin3DView, ModalBackdrop, ModalHeader, useDragToTrigger } from './duelPrimitives';
+
+/** Shared frame for the coin / dice drag-to-throw modals: header, stage, status, hint. */
+function RandomizerShell({
+  title,
+  closeLabel,
+  onClose,
+  status,
+  hint,
+  children,
+}: {
+  title: string;
+  closeLabel: string;
+  onClose: () => void;
+  status: string;
+  hint: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <ModalBackdrop onClose={onClose}>
+      <div className="cyber-drawer w-full max-w-xs border border-zinc-700 rounded-2xl p-5 flex flex-col items-center gap-4">
+        <ModalHeader title={title} closeLabel={closeLabel} onClose={onClose} compact />
+        {children}
+        <p className="text-sm font-black text-amber-300 h-5">{status}</p>
+        <p className="text-[11px] font-semibold text-slate-400 text-center">{hint}</p>
+      </div>
+    </ModalBackdrop>
+  );
+}
 
 export function CoinModal({
   onClose,
@@ -18,33 +47,32 @@ export function CoinModal({
   const { offset, handlers } = useDragToTrigger(coinFlipping, onFlip, 44);
 
   return (
-    <ModalBackdrop onClose={onClose}>
-      <div className="cyber-drawer w-full max-w-xs border border-zinc-700 rounded-2xl p-5 flex flex-col items-center gap-4">
-        <ModalHeader title="Lanzar moneda" closeLabel="Cerrar moneda" onClose={onClose} compact />
-
+    <RandomizerShell
+      title="Lanzar moneda"
+      closeLabel="Cerrar moneda"
+      onClose={onClose}
+      status={coinFlipping ? 'Girando...' : coinSpinKey === 0 ? '' : coinFace.toUpperCase()}
+      hint="Arrastra la moneda para lanzar"
+    >
+      <div
+        {...handlers}
+        className="coin-stage py-5 px-10 touch-none cursor-grab active:cursor-grabbing select-none"
+      >
         <div
-          {...handlers}
-          className="coin-stage py-5 px-10 touch-none cursor-grab active:cursor-grabbing select-none"
+          className="coin-drag-rig coin-drag-transform"
+          style={
+            {
+              '--drag-x': `${offset.x}px`,
+              '--drag-y': `${offset.y}px`,
+              '--drag-rot-x': `${-offset.y * 1.1}deg`,
+              '--drag-rot-y': `${offset.x * 1.1}deg`,
+            } as React.CSSProperties
+          }
         >
-          <div
-            className="coin-drag-rig"
-            style={{
-              transform: `translate3d(${offset.x}px, ${offset.y}px, 0) rotateX(${-offset.y * 1.1}deg) rotateY(${offset.x * 1.1}deg)`,
-            }}
-          >
-            <Coin3DView spinKey={coinSpinKey} face={coinFace} />
-          </div>
+          <Coin3DView spinKey={coinSpinKey} face={coinFace} />
         </div>
-
-        <p className="text-sm font-black text-amber-300 h-5">
-          {coinFlipping ? 'Girando...' : coinSpinKey === 0 ? '' : coinFace.toUpperCase()}
-        </p>
-
-        <p className="text-[11px] font-semibold text-slate-400 text-center">
-          Arrastra la moneda para lanzar
-        </p>
       </div>
-    </ModalBackdrop>
+    </RandomizerShell>
   );
 }
 
@@ -64,57 +92,51 @@ export function DiceModal({
   const { offset, dragging, handlers } = useDragToTrigger(diceRolling, onRoll, 48);
 
   return (
-    <ModalBackdrop onClose={onClose}>
-      <div className="cyber-drawer w-full max-w-xs border border-zinc-700 rounded-2xl p-5 flex flex-col items-center gap-4">
-        <ModalHeader
-          title="Lanzar dado - 6 caras"
-          closeLabel="Cerrar dado"
-          onClose={onClose}
-          compact
-        />
-
+    <RandomizerShell
+      title="Lanzar dado - 6 caras"
+      closeLabel="Cerrar dado"
+      onClose={onClose}
+      status={diceRolling ? 'Rodando...' : diceRollKey === 0 ? '' : `Resultado: ${diceValue}`}
+      hint="Arrastra el dado para lanzar"
+    >
+      <div
+        {...handlers}
+        className="coin-stage flex flex-col items-center py-5 px-10 touch-none cursor-grab active:cursor-grabbing select-none"
+      >
         <div
-          {...handlers}
-          className="coin-stage flex flex-col items-center py-5 px-10 touch-none cursor-grab active:cursor-grabbing select-none"
+          className={`coin-drag-rig dice-drag-transform flex flex-col items-center ${
+            dragging ? 'drag-no-transition' : ''
+          }`}
+          style={
+            {
+              '--drag-x': `${offset.x}px`,
+              '--drag-y': `${offset.y}px`,
+            } as React.CSSProperties
+          }
         >
           <div
-            className="coin-drag-rig flex flex-col items-center"
-            style={{
-              transition: dragging ? 'none' : undefined,
-              transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
-            }}
+            className={`dice-cube-3d dice-cube-transform ${dragging ? 'drag-no-transition' : ''}`}
+            style={
+              {
+                '--cube-rot-x': `${diceRollKey * 360 - offset.y * 1.4}deg`,
+                '--cube-rot-y': `${diceRollKey * 360 + offset.x * 1.4}deg`,
+                '--cube-face-rot': CUBE_FACE_ROTATIONS[diceValue] ?? CUBE_FACE_ROTATIONS[1],
+              } as React.CSSProperties
+            }
           >
-            <div
-              className="dice-cube-3d"
-              style={{
-                transition: dragging ? 'none' : undefined,
-                transform: `rotateX(${diceRollKey * 360 - offset.y * 1.4}deg) rotateY(${diceRollKey * 360 + offset.x * 1.4}deg) ${
-                  CUBE_FACE_ROTATIONS[diceValue] ?? CUBE_FACE_ROTATIONS[1]
-                }`,
-              }}
-            >
-              {[1, 2, 3, 4, 5, 6].map((face) => (
-                <div key={face} className={`dice-cube-face dice-face-${face}`}>
-                  <DieFaceSvg value={face} />
-                </div>
-              ))}
-            </div>
-            <div
-              key={`sh-${diceRollKey}`}
-              className="w-14 h-2.5 rounded-full bg-zinc-400/30 blur-[2px] mt-5 animate-dice-shadow"
-            />
+            {[1, 2, 3, 4, 5, 6].map((face) => (
+              <div key={face} className={`dice-cube-face dice-face-${face}`}>
+                <DieFaceSvg value={face} />
+              </div>
+            ))}
           </div>
+          <div
+            key={`sh-${diceRollKey}`}
+            className="w-14 h-2.5 rounded-full bg-zinc-400/30 blur-[2px] mt-5 animate-dice-shadow"
+          />
         </div>
-
-        <p className="text-sm font-black text-amber-300 h-5">
-          {diceRolling ? 'Rodando...' : diceRollKey === 0 ? '' : `Resultado: ${diceValue}`}
-        </p>
-
-        <p className="text-[11px] font-semibold text-slate-400 text-center">
-          Arrastra el dado para lanzar
-        </p>
       </div>
-    </ModalBackdrop>
+    </RandomizerShell>
   );
 }
 

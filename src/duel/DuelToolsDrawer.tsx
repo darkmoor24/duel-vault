@@ -7,6 +7,63 @@ import type { DuelAudioSettings, DuelSessionState } from '../core/types';
 import { DUEL_BACKGROUNDS, formatTimerClock, type DuelBackgroundId } from './duelUi';
 import { ModalBackdrop, ModalHeader } from './duelPrimitives';
 
+/** Next quarter turn clockwise (0 → 90 → 180 → 270 → 0). */
+function nextRotation(deg: 0 | 90 | 180 | 270): 0 | 90 | 180 | 270 {
+  return ((deg + 90) % 360) as 0 | 90 | 180 | 270;
+}
+
+/** Mini-preview button that rotates one player's panel 90° per tap. */
+function PlayerRotationButton({
+  idx,
+  label,
+  textClass,
+  rotation,
+  onRotate,
+}: {
+  idx: 0 | 1;
+  label: string;
+  textClass: string;
+  rotation: 0 | 90 | 180 | 270;
+  onRotate: (idx: 0 | 1) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onRotate(idx)}
+      className="min-h-[48px] rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition active:scale-[0.99]"
+      title={`Tocar para rotar datos de ${label}`}
+    >
+      <span
+        data-rot={rotation}
+        className={`text-xs font-black ${textClass} inline-flex items-center gap-1 transition-transform`}
+      >
+        <span>↑ {label} ({rotation}°)</span>
+      </span>
+    </button>
+  );
+}
+
+/** "Probar Daño / Probar Salud" button: same shell, only tone and sound differ. */
+function TestSoundButton({
+  label,
+  toneClass,
+  onTest,
+}: {
+  label: string;
+  toneClass: string;
+  onTest: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onTest}
+      className={`min-h-[44px] py-2 rounded-lg border text-xs font-bold active:scale-95 transition ${toneClass}`}
+    >
+      {label}
+    </button>
+  );
+}
+
 export interface DuelToolsDrawerProps {
   onClose: () => void;
   session: DuelSessionState;
@@ -101,37 +158,21 @@ export function DuelToolsDrawer({
                     </span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangePlayerRotation(1, (((playerRotations[1] + 90) % 360) as 0 | 90 | 180 | 270))
-                  }
-                  className="min-h-[48px] rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition active:scale-[0.99]"
-                  title="Tocar para rotar datos de J2"
-                >
-                  <span
-                    data-rot={playerRotations[1]}
-                    className="text-xs font-black text-amber-300 inline-flex items-center gap-1 transition-transform"
-                  >
-                    <span>↑ J2 ({playerRotations[1]}°)</span>
-                  </span>
-                </button>
+                <PlayerRotationButton
+                  idx={1}
+                  label="J2"
+                  textClass="text-amber-300"
+                  rotation={playerRotations[1]}
+                  onRotate={(idx) => onChangePlayerRotation(idx, nextRotation(playerRotations[idx]))}
+                />
                 <div className="h-1 w-full rounded-full bg-zinc-800" />
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangePlayerRotation(0, (((playerRotations[0] + 90) % 360) as 0 | 90 | 180 | 270))
-                  }
-                  className="min-h-[48px] rounded-lg bg-zinc-900/90 border border-zinc-700 hover:border-amber-400/60 flex items-center justify-center transition active:scale-[0.99]"
-                  title="Tocar para rotar datos de J1"
-                >
-                  <span
-                    data-rot={playerRotations[0]}
-                    className="text-xs font-black text-slate-200 inline-flex items-center gap-1 transition-transform"
-                  >
-                    <span>↑ J1 ({playerRotations[0]}°)</span>
-                  </span>
-                </button>
+                <PlayerRotationButton
+                  idx={0}
+                  label="J1"
+                  textClass="text-slate-200"
+                  rotation={playerRotations[0]}
+                  onRotate={(idx) => onChangePlayerRotation(idx, nextRotation(playerRotations[idx]))}
+                />
                 {dockPosition === 'bottom' && (
                   <button
                     type="button"
@@ -148,9 +189,7 @@ export function DuelToolsDrawer({
 
               <button
                 type="button"
-                onClick={() =>
-                  onChangeDockIconRotation((((dockIconRotation + 90) % 360) as 0 | 90 | 180 | 270))
-                }
+                onClick={() => onChangeDockIconRotation(nextRotation(dockIconRotation))}
                 className="min-h-[44px] w-full rounded-xl bg-zinc-900 border border-zinc-700 hover:border-amber-400/60 text-xs font-bold text-slate-200 flex items-center justify-center gap-2 active:scale-95 transition"
               >
                 <span
@@ -408,26 +447,22 @@ export function DuelToolsDrawer({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
+            <TestSoundButton
+              label="Probar Daño"
+              toneClass="bg-rose-500/20 border-rose-400/40 text-rose-200"
+              onTest={() => {
                 void audioEngineRef.current?.ensureResumed();
                 audioEngineRef.current?.playDamage(audio);
               }}
-              className="min-h-[44px] py-2 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold active:scale-95 transition"
-            >
-              Probar Daño
-            </button>
-            <button
-              type="button"
-              onClick={() => {
+            />
+            <TestSoundButton
+              label="Probar Salud"
+              toneClass="bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+              onTest={() => {
                 void audioEngineRef.current?.ensureResumed();
                 audioEngineRef.current?.playHeal(audio);
               }}
-              className="min-h-[44px] py-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold active:scale-95 transition"
-            >
-              Probar Salud
-            </button>
+            />
           </div>
         </section>
           </div>
