@@ -68,6 +68,30 @@ describe('core-storage invariants', () => {
     expect(hits[0]?.aliases).toEqual(['Flor de Ceniza & Primavera Feliz']);
   });
 
+  it('solo la misma carta casa con score 1: una carta distinta parecida no debe auto-vincularse', async () => {
+    // "Dark Magician Girl" es otra carta distinta, pero su nombre empieza
+    // por "Dark Magician" y el fuzzy le da ~0.97 (>= 0.78). Con el umbral
+    // viejo, escanear un Dark Magician auto-vinculaba a Dark Magician Girl.
+    // El vínculo automático del escáner solo debe dispararse con score 1
+    // (misma carta: nombre canónico o alias exacto, normalizado).
+    const dm = await upsertCard({ name: 'Dark Magician' });
+    const dmg = await upsertCard({ name: 'Dark Magician Girl' });
+    const hits = await searchCardsFuzzy('Dark Magician');
+    const byId = new Map(hits.map((h) => [h.id, h]));
+    expect(byId.get(dm.id)?.score).toBe(1);
+    const dmgScore = byId.get(dmg.id)?.score ?? 0;
+    expect(dmgScore).toBeLessThan(1);
+    expect(dmgScore).toBeGreaterThanOrEqual(0.78);
+    // Y la misma carta por su alias ES también casa con 1.
+    const nibiru = await upsertCard({
+      name: 'Nibiru, the Primal Being',
+      aliases: ['Nibiru, el Ser Primigenio'],
+    });
+    const nHits = await searchCardsFuzzy('Nibiru, el Ser Primigenio');
+    expect(nHits[0]?.id).toBe(nibiru.id);
+    expect(nHits[0]?.score).toBe(1);
+  });
+
   it('enforces unique case-insensitive deck names', async () => {
     await createDeck('Fire Kings');
     await expect(createDeck('  fire kings  ')).rejects.toThrow(/Ya existe/);

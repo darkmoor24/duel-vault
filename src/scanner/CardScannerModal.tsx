@@ -180,6 +180,12 @@ export function CardScannerModal({
   // y el ES se guarda como alias (ver handleSave).
   const confirmedCanonicalRef = useRef('');
   const confirmedDisplayRef = useRef('');
+  /** Último nombre puesto por el escáner/selección (no por el usuario al
+   *  escribir). El buscador en vivo del campo Nombre no debe rebuscar
+   *  cuando el nombre es ese: el vínculo ya se resolvió en
+   *  linkCollectionMatch (solo la misma carta) y no se quiere ofrecer
+   *  otra carta distinta como vínculo. */
+  const scanNameRef = useRef('');
   const lastOcrAtRef = useRef(0);
   const confirmedRef = useRef(false);
   const cameraOnRef = useRef(false);
@@ -390,6 +396,12 @@ export function CardScannerModal({
       setMatches([]);
       return;
     }
+    // Si el nombre es el que puso el escáner/selección (el usuario aún no
+    // lo editó), no se busca en vivo: el vínculo ya se resolvió en
+    // linkCollectionMatch (solo la misma carta) y no se quiere ofrecer
+    // otra carta distinta como vínculo. Al escribir, cardName cambia y
+    // la búsqueda en vivo vuelve a funcionar.
+    if (cardName === scanNameRef.current) return;
     let cancelled = false;
     void searchCardsFuzzy(cardName, 4).then((hits) => {
       if (!cancelled) setMatches(hits);
@@ -419,10 +431,20 @@ export function CardScannerModal({
   }, [selectedMatch]);
 
   const linkCollectionMatch = async (name: string, displayName: string = name) => {
+    // El nombre lo puso el escáner/selección, no el usuario al escribir:
+    // el buscador en vivo del campo Nombre no debe rebuscar por él.
+    scanNameRef.current = displayName;
     const hits = await searchCardsFuzzy(name, 4);
-    setMatches(hits);
-    if (hits[0] && hits[0].score >= 0.78) {
-      setSelectedMatch(hits[0]);
+    // Solo la misma carta: coincidencia exacta (normalizada) del nombre
+    // canónico o de un alias (score 1). Un parecido (score < 1) puede ser
+    // otra carta distinta (ej. "Dark Magician Girl" casa 0.97 con
+    // "Dark Magician") y no debe ofrecerse como vínculo ni auto-vincularse.
+    // Las parecidas quedan fuera de la lista; si el usuario las quiere
+    // vincular, que escriba el nombre en el campo y elija de la búsqueda.
+    const exact = hits.filter((h) => h.score >= 1);
+    setMatches(exact);
+    if (exact[0]) {
+      setSelectedMatch(exact[0]);
       // Nombre visible: el primer alias guardado si lo hay (suele ser el
       // nombre en español que el usuario usa), si no el visible del escáner
       // (ES oficial de Yugipedia si existe, si no el canónico en inglés).
@@ -430,7 +452,7 @@ export function CardScannerModal({
       // YGOPRODeck, lo que va impreso en la mayoría de las cartas y lo
       // único que existe para las 14k; los alias ES son opcionales y
       // varios por carta porque la traducción varía.
-      setCardName(hits[0].aliases[0] ?? displayName);
+      setCardName(exact[0].aliases[0] ?? displayName);
     }
   };
 
@@ -460,6 +482,8 @@ export function CardScannerModal({
     const display = displayCardName(candidate.name, candidate.nameEs, candidate.matchedLang);
     confirmedCanonicalRef.current = candidate.name;
     confirmedDisplayRef.current = display;
+    // Antes de los awaits: el nombre lo puso el escáner, no el usuario.
+    scanNameRef.current = display;
     // Efecto de obturador también en la captura automática: la foto se
     // "toma" al confirmar, igual que al tocar Capturar.
     triggerFlash();
