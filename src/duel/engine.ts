@@ -41,6 +41,36 @@ export const DEFAULT_DUEL_AUDIO: DuelAudioSettings = {
   muted: false,
 };
 
+
+export const MAX_DAMAGE_DELAY_MS = 3000;
+
+/** Retraso visual del impacto: entero 0..3000; no-finito cae al default. */
+export function clampDamageDelayMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_DUEL_AUDIO.damageDelayMs;
+  }
+  return Math.max(0, Math.min(MAX_DAMAGE_DELAY_MS, Math.trunc(value)));
+}
+
+/**
+ * Normaliza prefs de audio guardadas o editadas: modo solo custom/synth,
+ * retraso clamp 0..3000, presets textuales y mute booleano. Lo inválido cae
+ * al default en vez de propagarse a la UI o al motor de audio.
+ */
+export function sanitizeDuelAudioSettings(
+  raw: Partial<DuelAudioSettings> | null | undefined,
+): DuelAudioSettings {
+  const preset = (value: unknown, fallback: string): string =>
+    typeof value === 'string' && value.trim() !== '' ? value : fallback;
+  return {
+    damageMode: raw?.damageMode === 'custom' ? 'custom' : 'synth',
+    damagePreset: preset(raw?.damagePreset, DEFAULT_DUEL_AUDIO.damagePreset),
+    healPreset: preset(raw?.healPreset, DEFAULT_DUEL_AUDIO.healPreset),
+    damageDelayMs: clampDamageDelayMs(raw?.damageDelayMs),
+    muted: raw?.muted === true,
+  };
+}
+
 const SESSION_LS_KEY = 'duel-vault-session-v2';
 const AUDIO_LS_KEY = 'duel-vault-audio-v2';
 const V1_LS_KEY = 'duel-state';
@@ -418,7 +448,7 @@ export function loadDuelAudioFastSync(): DuelAudioSettings {
   try {
     const raw = globalThis.localStorage.getItem(AUDIO_LS_KEY);
     if (raw) {
-      return { ...DEFAULT_DUEL_AUDIO, ...(JSON.parse(raw) as Partial<DuelAudioSettings>) };
+      return sanitizeDuelAudioSettings(JSON.parse(raw) as Partial<DuelAudioSettings>);
     }
   } catch {
     // Ignore
@@ -436,10 +466,11 @@ export function persistDuelSessionFaultTolerant(session: DuelSessionState): void
 }
 
 export function persistDuelAudioFaultTolerant(audio: DuelAudioSettings): void {
+  const clean = sanitizeDuelAudioSettings(audio);
   try {
-    globalThis.localStorage?.setItem(AUDIO_LS_KEY, JSON.stringify(audio));
+    globalThis.localStorage?.setItem(AUDIO_LS_KEY, JSON.stringify(clean));
   } catch {
     // Ignore
   }
-  void setAppState({ key: 'duel_audio', value: audio, updatedAt: Date.now() }).catch(() => {});
+  void setAppState({ key: 'duel_audio', value: clean, updatedAt: Date.now() }).catch(() => {});
 }

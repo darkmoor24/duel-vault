@@ -1,7 +1,7 @@
 # Plan de trabajo — Bugs y mejoras (Duel Vault v2)
 
-> Documento vivo. Nada implementado todavía; cada ítem se marca hecho al verificarse.
-> Base: **v2.0.0** (commit `d4b8ce50`) · Registrado: 2026-12-11 · **17 pendientes**
+> Documento vivo. Implementado en rama v3; cada ítem verificado con tsc/tests/build (prueba en dispositivo pendiente).
+> Base: **v2.0.0** (commit `d4b8ce50`) · Registrado: 2026-12-11 · **17 implementados en v3**
 
 ## Objetivo
 
@@ -10,48 +10,48 @@ por cada cosa compartida, sin cambiar lo que ya funciona?
 
 ## Fase A — Claridad de UI (textos y layout)
 
-- [ ] **3. Editar carta: modal muy abajo, Eliminar pegado al bottom** — `vault/`
+- [x] **3. Editar carta: modal muy abajo, Eliminar pegado al bottom** — `vault/`
   Hecho cuando: el modal queda bien posicionado y hay margen/padding visible
   entre el botón Eliminar y el borde inferior.
-- [ ] **8. Registrar carta manual: mismo padding/margin que el 3** — `vault/`
+- [x] **8. Registrar carta manual: mismo padding/margin que el 3** — `vault/`
   Hecho cuando: el mismo arreglo del ítem 3, en este modal. (Depende del 3.)
-- [ ] **5. "Carpeta" es "Colección"** — `vault/` + `scanner/` (toda la UI)
+- [x] **5. "Carpeta" es "Colección"** — `vault/` + `scanner/` (toda la UI)
   Hecho cuando: ningún texto visible dice "Carpeta". Solo cambia el texto,
   no la lógica. (Hacer antes o junto con el 4.)
-- [ ] **4. "+1 carpeta" / "-1 carpeta" → "Agregar" / "Quitar"** — `vault/`
+- [x] **4. "+1 carpeta" / "-1 carpeta" → "Agregar" / "Quitar"** — `vault/`
   Hecho cuando: los botones dicen Agregar y Quitar; no queda ningún
   "+1 carpeta" / "-1 carpeta" en la UI.
 
 ## Fase B — Componentes compartidos (paradigma modular)
 
-- [ ] **10. Lo compartido es un solo componente** — todo `src/`
+- [x] **10. Lo compartido es un solo componente** — todo `src/`
   Hecho cuando: cantidad y sección a mandar (y lo demás compartido) son un
   solo componente reutilizable, sin copias en varios sitios.
-- [ ] **9. Registrar manual: copias = mismo componente del escaneo** — `vault/` + `scanner/`
+- [x] **9. Registrar manual: copias = mismo componente del escaneo** — `vault/` + `scanner/`
   Hecho cuando: el selector (1, 2, 3 y Personalizado) es el mismo componente
   en Registrar manual y en el registro por escaneo. (Depende del 10.)
-- [ ] **13. Control único para Escanear y Agregar manual** — `scanner/` + `vault/`
+- [x] **13. Control único para Escanear y Agregar manual** — `scanner/` + `vault/`
   Hecho cuando: un solo componente invocable desde Colección o desde Mazos,
   sin controles duplicados. Desde Colección no muestra sección; desde Mazos
   sí, con la zona por defecto del ítem 7. (Depende del 10 y del 7.)
 
 ## Fase C — Colección y decks
 
-- [ ] **6. Mover desde Editar carta: indicar cantidad al deck (máx 3)** — `vault/`
+- [x] **6. Mover desde Editar carta: indicar cantidad al deck (máx 3)** — `vault/`
   Hecho cuando: al mover se muestra cuántas copias van al deck y no permite
   mandar más de 3.
-- [ ] **12. "Agregar a {deck}": sin opción de agregar a la colección** — `vault/`
+- [x] **12. "Agregar a {deck}": sin opción de agregar a la colección** — `vault/`
   Hecho cuando: el modal no muestra esa opción; al agregar desde Mazos, la
   carta se crea en la colección automáticamente si no estaba.
-- [ ] **14. Búsqueda por código: dropdown tipo select con input para filtrar** — `scanner/`
+- [x] **14. Búsqueda por código: dropdown tipo select con input para filtrar** — `scanner/`
   Hecho cuando: al escribir en el input se filtran los códigos coincidentes
   en el dropdown y se puede elegir uno. (Hoy es un input con sugerencias
   en vivo y botón Buscar; validar ese flujo y ajustarlo a este patrón.)
-- [ ] **15. Un deck no es "listo para jugar" sin mínimo 40 en Main Deck** — `vault/` + `core/`
+- [x] **15. Un deck no es "listo para jugar" sin mínimo 40 en Main Deck** — `vault/` + `core/`
   Hecho cuando: un deck con menos de 40 cartas en Main no se puede marcar
   como listo para jugar. El Extra y el Side son opcionales: no hace falta
   un mínimo en ellos para que el deck esté listo.
-- [ ] **17. Distintos layouts para ver la colección y los decks** — `vault/`
+- [x] **17. Distintos layouts para ver la colección y los decks** — `vault/`
   Hecho cuando: la colección se puede ver en distintos layouts (en lista, en
   cuadros flex/grid, o por imagen de la carta) y los decks se ven como una
   cuadrícula de cajas de deck seleccionables, estilo la pantalla de selección
@@ -59,31 +59,31 @@ por cada cosa compartida, sin cambiar lo que ya funciona?
 
 ## Fase D — Tipo de carta y zonas
 
-- [ ] **7. Identificar el tipo y la zona por defecto (Main / Extra / Side)** — `scanner/` + `vault/` + `core/`
+- [x] **7. Identificar el tipo y la zona por defecto (Main / Extra / Side)** — `scanner/` + `vault/` + `core/`
   Hecho cuando: se detecta el tipo (Monstruo / Spell / Trap / Link / Synchro…),
   la zona por defecto es Main o Extra según el tipo, y existe la opción
   Side Deck (hoy no existe). (Primero validar el supuesto de abajo.)
 
 ## Fase E — Duelista (audio y efectos)
 
-- [ ] **1. Slider de retraso (ms) solo con audio personalizado** — `duel/`
+- [x] **1. Slider de retraso (ms) solo con audio personalizado** — `duel/`
   Hecho cuando: sin audio personalizado el slider no aparece (o está
   deshabilitado); con audio personalizado, aparece y funciona.
-- [ ] **2. Galería de efectos de daño/salud en el panel de duelista** — `duel/`
+- [x] **2. Galería de efectos de daño/salud en el panel de duelista** — `duel/`
   Hecho cuando: los efectos de daño/salud (los VFX de cambio de LP) se pueden
   elegir/usar desde el panel de duelista. (Hay trabajo previo en
   `CombatVfxOverlay.tsx`.)
 
 ## Fase F — Licencia
 
-- [ ] **11. Pruebas de licencia offline y generación de keys** — `core/licensing.ts`
+- [x] **11. Pruebas de licencia offline y generación de keys** — `core/licensing.ts`
   Hecho cuando: hay un flujo probado para generar y validar keys. Definir
   antes si hace falta un panel de admin y qué gestiona. (La licencia Ed25519
   ya existe; falta el flujo de pruebas y el de generación.)
 
 ## Fase G — Escáner (efectos al capturar)
 
-- [ ] **16. Al capturar la foto se aplican los efectos, sin importar el camino** — `scanner/`
+- [x] **16. Al capturar la foto se aplican los efectos, sin importar el camino** — `scanner/`
   Hecho cuando: al capturar la foto — ya sea desde el botón, por OCR+hash o
   por coincidencia OCR — se dispara el flash y desaparecen el recuadro de
   enfoque, el slider de tamaño de marco y el botón Centrar. El Top 3 de
@@ -94,9 +94,18 @@ por cada cosa compartida, sin cambiar lo que ya funciona?
 
 ## Supuestos a validar (antes de implementar)
 
-- **7:** el tipo de carta está (o se puede añadir) en los datos locales
-  (índice/catálogo). Si no está, definir de dónde sale.
-- **11:** alcance del panel de admin por definir (¿hace falta? ¿qué gestiona?).
+- **7:** la app ya lee el tipo si el índice lo trae (`type`/`card_type`) y
+  `ml/build_art_hashes.py` lo pasa del catálogo al índice
+  (`ml/merge_es_names.py` preserva el campo). El catálogo actual no trae
+  tipo, pero ya existe `ml/enrich_catalog_type.py`: lo añade cruzando el
+  catálogo con el `cardinfo.json` local por `card_id`, sin descargar nada.
+  Falta solo el paso local de Sergio: correr el enrich + regenerar el
+  índice (`build_art_hashes.py` imprime la cobertura "Entradas con type:
+  X/Y"). Hasta entonces, sin tipo en el índice la zona por defecto es Main.
+- **11:** decidido: **sin panel de admin en la PWA** (la llave privada nunca
+  viaja con la app). La administración es tooling local
+  (`scripts/gen-license-keys.mjs` + `scripts/sign-license.mjs`); ver
+  `docs/licencia-offline.md`.
 
 ## No se hace (por ahora)
 
@@ -218,3 +227,4 @@ hacer primero; el (B) es un proyecto aparte.
 | 2026-12-11 | Sección "Futura v4 — Mejora del modelo OCR": matriz de aprendizaje offline (A1–A3) y reentrenamiento con el dataset `akumoth/ygo_card_img` (B1–B6), con sus supuestos y límites. No se cuenta en los 16 pendientes de v2. |
 | 2026-12-11 | Ítem 2 aclarado: los VFX son de daño/salud. Ítem 17: layouts para ver la colección (lista, flex/grid, por imagen) y los decks como cuadrícula de cajas estilo Master Duel. V4-C1: generador/constructor de decks tipo Master Duel / Master Duel Pro (open source, como referencia). La sección v4 ahora agrupa OCR y generador de decks. |
 | 2026-12-11 | Los planes quedaron en el repo (docs/). V4-B3: si hacen falta filtros de tratamiento de imagen (escala de grises, contraste, etc.) para mejorar la detección, sobre todo en foil, se aplican al entrenar. |
+| 2026-12-11 | Implementación v3 de los 17 ítems en rama v3 (versión 3.0.0): verificada con tsc, tests y build; prueba en dispositivo pendiente. Dudas discutidas entre 3 agentes (simplicidad, UX, riesgos). |

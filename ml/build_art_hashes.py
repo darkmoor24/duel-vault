@@ -27,9 +27,20 @@ Entradas (locales, flujo existente del usuario):
                 tal cual al indice. Las formas 1 y 2 no tienen espanol:
                 su `name_es` queda en null.
 
+                Tipo de carta (item 7, zona por defecto Main/Extra): si la
+                entrada trae `type` (campo de la API, ej. "Fusion Monster",
+                "Spell Card") o `card_type`, se pasa al indice como `type`,
+                junto a `name_es` en la forma unificada. El catalogo base
+                NO trae ese campo (solo {image_id, card_id, name} +
+                name_es): se anade con ml/enrich_catalog_type.py, que lo
+                cruza desde el cardinfo local por card_id sin tocar
+                name_es, y despues se re-corre este script. Sin `type`,
+                queda en null y la app usa Main por defecto. El .bin no
+                cambia: el tipo es solo etiqueta.
+
 Salidas (mismo orden en ambos archivos):
   --out-bin     Binario plano de uint64 little-endian (BigUint64Array en TS)
-  --out-index   JSON [{image_id, card_id, name, name_es}]
+  --out-index   JSON [{image_id, card_id, name, name_es, type}]
 
   NOTA: el nombre es solo una etiqueta del indice. El dHash se calcula
   SOLO de los pixeles del arte, asi que cambiar nombres (o anadir
@@ -125,12 +136,16 @@ def main() -> int:
     with cardinfo_path.open(encoding="utf-8") as fh:
         cardinfo = json.load(fh)
 
-    # Normalizar a una lista de (image_id, card_id, name, name_es). OJO: no se puede
+    def card_type_of(item: dict) -> str | None:
+        value = item.get("type") or item.get("card_type")
+        return str(value) if value else None
+
+    # Normalizar a una lista de (image_id, card_id, name, name_es, type). OJO: no se puede
     # escribir cardinfo.get("data", ...) aqui, porque si cardinfo es una
     # lista (formas 2 y 3) la lista no tiene .get y Python falla ANTES de
     # evaluar el valor por defecto. Primero se pregunta el tipo y despues
     # se lee el contenido.
-    triples: list[tuple[int, int, str, str | None]] = []
+    triples: list[tuple[int, int, str, str | None, str | None]] = []
     if isinstance(cardinfo, list):
         for item in cardinfo:
             if not isinstance(item, dict):
@@ -141,19 +156,21 @@ def main() -> int:
                 name_es = item.get("name_es")
                 triples.append(
                     (int(item["image_id"]), int(item["card_id"]), str(item.get("name", "")),
-                     str(name_es) if name_es else None)
+                     str(name_es) if name_es else None, card_type_of(item))
                 )
             else:
                 # Forma 2: lista de cartas de la API
                 for img in item.get("card_images", []) or []:
                     if img.get("id") is not None:
-                        triples.append((int(img["id"]), int(item["id"]), str(item.get("name", "")), None))
+                        triples.append((int(img["id"]), int(item["id"]), str(item.get("name", "")), None,
+                                        card_type_of(item)))
     elif isinstance(cardinfo, dict):
         # Forma 1: volcado de la API {"data": [...]}
         for card in cardinfo.get("data", []) or []:
             for img in card.get("card_images", []) or []:
                 if img.get("id") is not None:
-                    triples.append((int(img["id"]), int(card["id"]), str(card.get("name", "")), None))
+                    triples.append((int(img["id"]), int(card["id"]), str(card.get("name", "")), None,
+                                card_type_of(card)))
     else:
         print(f"Formato no reconocido en {cardinfo_path}: se esperaba un objeto o una lista.", file=sys.stderr)
         return 1
@@ -161,7 +178,7 @@ def main() -> int:
     entries = []
     hashes = []
     missing = 0
-    for image_id, card_id, name, name_es in triples:
+    for image_id, card_id, name, name_es, card_type in triples:
         local = find_local_image(images_dir, image_id)
         if local is None:
             # Sin image_url_cropped (o sin archivo local): se salta.
@@ -174,7 +191,8 @@ def main() -> int:
             missing += 1
             continue
         hashes.append(h)
-        entries.append({"image_id": image_id, "card_id": card_id, "name": name, "name_es": name_es})
+        entries.append({"image_id": image_id, "card_id": card_id, "name": name,
+                        "name_es": name_es, "type": card_type})
         if args.limit and len(entries) >= args.limit:
             break
 
@@ -189,6 +207,9 @@ def main() -> int:
         json.dump(entries, fh, ensure_ascii=False, indent=1)
 
     print(f"{len(entries)} hashes -> {out_bin} ({out_bin.stat().st_size} bytes) + {out_index}")
+    with_type = sum(1 for e in entries if e["type"])
+    print(f"Entradas con type: {with_type}/{len(entries)}"
+          + ("" if with_type else " (el catalogo no trae type/card_type: zona por defecto Main)"))
     if missing:
         print(f"{missing} imagenes sin archivo local (sin cropped o no descargadas): saltadas.")
     return 0

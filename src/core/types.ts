@@ -8,6 +8,33 @@ export const MAX_CUSTOM_AUDIO_DURATION_SEC = 10;
 
 export type CardZone = 'MAIN' | 'EXTRA' | 'SIDE';
 export type DefaultCardZone = 'MAIN' | 'EXTRA';
+
+/** Mínimo de cartas en Main Deck para que un deck sea válido/listo. */
+export const MIN_MAIN_DECK_CARDS = 40;
+
+/**
+ * Zona por defecto según el tipo de carta (ítem 7): Fusion, Synchro, Xyz y
+ * Link van al Extra Deck (también combinados con Pendulum); todo lo demás
+ * (Monstruo, Spell, Trap, Ritual, Pendulum a secas, Token, Skill…) y lo
+ * desconocido va al Main. SIDE nunca es default automático: solo lo elige
+ * el usuario en el selector, por eso el retorno es `DefaultCardZone`.
+ *
+ * Acepta el `type` de la API ("Fusion Monster", "XYZ Pendulum Effect
+ * Monster", "Spell Card"), el frameType ("fusion", "xyz", "link"…) y
+ * nombres en español ("Monstruo de Fusión", "Monstruo de Enlace"). Sin
+ * tipo (índice viejo o catálogo sin el campo) devuelve 'MAIN'.
+ */
+export function defaultZoneForCardType(cardType?: string | null): DefaultCardZone {
+  if (!cardType) return 'MAIN';
+  // Sin acentos y en minúsculas para casar "Fusión"/"Sincronía" y "XYZ".
+  const normalized = cardType
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const extraDeckTypes = ['fusion', 'synchro', 'sincronia', 'xyz', 'link', 'enlace'];
+  const words = normalized.split(/[^a-z]+/);
+  return extraDeckTypes.some((t) => words.includes(t)) ? 'EXTRA' : 'MAIN';
+}
 export type DuelPhase = 'DP' | 'SP' | 'MP1' | 'BP' | 'MP2' | 'EP';
 
 export interface CardRecord {
@@ -144,7 +171,13 @@ export type AppStateEntry =
   | { key: 'license'; value: LicenseState; updatedAt: number };
 
 export interface DeckValidityReport {
+  /** Válido para jugar: exige mínimo 40 en Main siempre; con reglas
+   *  activas (`enforceLimits`) además sin violaciones. En modo casual las
+   *  demás reglas no invalidan, pero el mínimo 40 sí. */
   valid: boolean;
+  /** Listo para jugar (ítem 15): mismo criterio que `valid` — sin 40 en
+   *  Main nunca está listo; Extra y Side son opcionales, sin mínimo. */
+  readyToPlay: boolean;
   mainCount: number;
   extraCount: number;
   sideCount: number;

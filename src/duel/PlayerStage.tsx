@@ -7,7 +7,12 @@ import {
   PlusIcon,
 } from '../shell/Icons';
 import type { DuelSessionState } from '../core/types';
-import type { CombatVfxState, CounterSparkState } from './duelUi';
+import type {
+  CombatVfxState,
+  CounterSparkState,
+  DamageVfxId,
+  HealVfxId,
+} from './duelUi';
 import { CombatVfxOverlay, PersistentDamageCracks } from './CombatVfxOverlay';
 
 export interface PlayerStageProps {
@@ -18,6 +23,8 @@ export interface PlayerStageProps {
   isShortViewport: boolean;
   contentRotation: 0 | 90 | 180 | 270;
   activeVfx: CombatVfxState | null | undefined;
+  damageVfx: DamageVfxId;
+  healVfx: HealVfxId;
   spark: CounterSparkState | null | undefined;
   shaking: boolean;
   onOpenLp: () => void;
@@ -42,6 +49,8 @@ export function PlayerStage({
   isShortViewport,
   contentRotation,
   activeVfx,
+  damageVfx,
+  healVfx,
   spark,
   shaking,
   onOpenLp,
@@ -99,8 +108,17 @@ export function PlayerStage({
         </>
       )}
 
-      <PersistentDamageCracks idx={idx} damageSeverity={damageSeverity} />
-      <CombatVfxOverlay idx={idx} activeVfx={activeVfx} />
+      {/* Las grietas persistentes son parte de Relámpago/Impacto; Destello y
+          Sin efecto dejan el panel limpio. */}
+      {(damageVfx === 'storm' || damageVfx === 'impact') && (
+        <PersistentDamageCracks idx={idx} damageSeverity={damageSeverity} />
+      )}
+      <CombatVfxOverlay
+        idx={idx}
+        activeVfx={activeVfx}
+        damageVfx={damageVfx}
+        healVfx={healVfx}
+      />
 
       {/* Centered Player Column (Individually Rotatable): Name -> LP -> Counter -> Health Bar */}
       <div

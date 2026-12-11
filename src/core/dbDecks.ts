@@ -2,15 +2,18 @@ import { type IDBPTransaction } from 'idb';
 import {
   assertNonEmptyNormalized,
   generateId,
+  normalizeAliases,
 } from './normalize';
 import {
   BINDER_LOCATION,
+  MIN_MAIN_DECK_CARDS,
   type AssembleMove,
   type AssemblePlan,
   type AssembleUnfulfilled,
   type CardRecord,
   type CardZone,
   type CopyAction,
+  type DefaultCardZone,
   type DeckCardPhysicalStatus,
   type DeckRecord,
   type DeckSlotRecord,
@@ -18,16 +21,20 @@ import {
   type PhysicalCopyRecord,
 } from './types';
 import {
+  ALLOWED_ZONES,
   AssembleDriftError,
+  DuplicateCardError,
   type DuelVaultDBSchema,
   assertCardExists,
   assertDeckExists,
   assertIntegerAtLeast,
+  broadcast,
   bumpChangesInTx,
   deleteAllByIndex,
   getDb,
   getOrCreate,
   moveCopiesTo,
+  setFuzzyCache,
   updateAllByIndex,
 } from './dbConnection';
 
@@ -55,7 +62,7 @@ async function loadCardNames(
   return cardNames;
 }
 
-/** Estado físico de una carta respecto a `deckId` (presente / carpeta / otros). */
+/** Estado físico de una carta respecto a `deckId` (presente / colección / otros). */
 function buildDeckCardStatus(
   cardId: string,
   needed: number,
@@ -171,8 +178,10 @@ function buildValidityReport(
 
   const violations: string[] = [];
   if (deck.enforceLimits) {
-    if (mainCount < 40) {
-      violations.push(`Main Deck incompleto: ${mainCount}/40 cartas (faltan ${40 - mainCount}).`);
+    if (mainCount < MIN_MAIN_DECK_CARDS) {
+      violations.push(
+        `Main Deck incompleto: ${mainCount}/${MIN_MAIN_DECK_CARDS} cartas (faltan ${MIN_MAIN_DECK_CARDS - mainCount}).`,
+      );
     } else if (mainCount > 60) {
       violations.push(`Main Deck excede el máximo de 60 cartas (${mainCount}).`);
     }
@@ -190,8 +199,13 @@ function buildValidityReport(
     }
   }
 
+  // Ítem 15: sin mínimo 40 en Main no es válido ni listo para jugar, ni
+  // siquiera en modo casual (donde el resto de reglas no genera
+  // violaciones). Extra y Side son opcionales: sin mínimo.
+  const readyToPlay = mainCount >= MIN_MAIN_DECK_CARDS && violations.length === 0;
   return {
-    valid: violations.length === 0,
+    valid: readyToPlay,
+    readyToPlay,
     mainCount,
     extraCount,
     sideCount,
@@ -442,7 +456,7 @@ async function computeAssemblePlanInTx(
         cardId,
         cardName,
         fromDeckId,
-        fromLabel: fromDeckId === BINDER_LOCATION ? 'Carpeta' : (deckById.get(fromDeckId)?.name ?? 'Otro mazo'),
+        fromLabel: fromDeckId === BINDER_LOCATION ? 'Colección' : (deckById.get(fromDeckId)?.name ?? 'Otro mazo'),
         count,
       });
     }
@@ -615,3 +629,152 @@ export async function getDeckDetails(deckId: string): Promise<DeckDetailsResult>
   };
 }
 
+
+export interface AddNewCardToDeckInput {
+  deckId: string;
+  zone: CardZone;
+  quantity: number;
+  name: string;
+  aliases?: string[];
+  defaultZone?: DefaultCardZone;
+  mediaBlob?: Blob;
+  physicalCopies?: number;
+}
+
+/**
+ * Ítems 12/13: crea una carta NUEVA en la colección y la agrega a un mazo
+ * en UNA sola transacción IDB (carta + media + slot + copias físicas +
+ * bump de app_state). Todas las validaciones corren antes de cualquier
+ * escritura y, ante cualquier fallo, la transacción se aborta: cero
+ * registros, copias o slots. Si la carta ya existe (nombre o alias
+ * normalizado ocupado) lanza DuplicateCardError sin crear nada; el flujo
+ * de carta existente sigue siendo setDeckSlot/upsertCard.
+ * Solo awaits IDB dentro de la transacción.
+ */
+export async function addNewCardToDeck(input: AddNewCardToDeckInput): Promise<CardRecord> {
+  // Validaciones síncronas, antes de abrir la transacción (como upsertCard).
+  const trimmedName = input.name.trim();
+  const normalizedName = assertNonEmptyNormalized(trimmedName, 'Nombre de carta');
+  const { aliases, normalizedAliases } = normalizeAliases(input.aliases ?? [], normalizedName);
+  if (!ALLOWED_ZONES.has(input.zone)) {
+    throw new Error('La zona del mazo no es válida.');
+  }
+  if (input.defaultZone !== undefined && input.defaultZone !== 'MAIN' && input.defaultZone !== 'EXTRA') {
+    throw new Error('La zona por defecto no es válida.');
+  }
+  assertIntegerAtLeast(input.quantity, 1, 'La cantidad debe ser un entero >= 1.');
+  const physicalCopies = input.physicalCopies ?? input.quantity;
+  assertIntegerAtLeast(
+    physicalCopies,
+    0,
+    'Las copias físicas deben ser un entero entre 0 y la cantidad del slot.',
+  );
+  if (physicalCopies > input.quantity) {
+    throw new Error('Las copias físicas deben ser un entero entre 0 y la cantidad del slot.');
+  }
+  if (input.mediaBlob && input.mediaBlob.type !== 'image/jpeg') {
+    throw new Error('Las fotos de cartas deben estar en formato image/jpeg.');
+  }
+
+  const db = await getDb();
+  const now = Date.now();
+  const cardId = generateId();
+  const tx = db.transaction(
+    ['decks', 'cards', 'card_media', 'deck_slots', 'physical_copies', 'app_state'],
+    'readwrite',
+  );
+
+  let record: CardRecord;
+  try {
+    const deck = await assertDeckExists(tx.objectStore('decks'), input.deckId);
+
+    if (deck.enforceLimits) {
+      // Carta nueva: su total cross-zone es solo `quantity` (sin slots previos).
+      if (input.quantity > deck.maxCopiesPerCard) {
+        throw new Error(
+          `"${trimmedName}" excede el máximo de ${deck.maxCopiesPerCard} copias combinadas entre Main/Extra/Side.`,
+        );
+      }
+      if (input.zone === 'EXTRA' || input.zone === 'SIDE') {
+        const currentSlots = await tx.objectStore('deck_slots').index('by-deck').getAll(input.deckId);
+        const zoneTotal = currentSlots
+          .filter((s) => s.zone === input.zone)
+          .reduce((sum, s) => sum + s.quantity, 0);
+        if (zoneTotal + input.quantity > 15) {
+          throw new Error(
+            input.zone === 'EXTRA'
+              ? 'Extra Deck no puede exceder 15 cartas con reglas activas.'
+              : 'Side Deck no puede exceder 15 cartas con reglas activas.',
+          );
+        }
+      }
+    }
+
+    // Nombre y alias deben estar libres en ambos índices (como upsertCard,
+    // pero sin excepción por id: la carta es nueva).
+    const cardsStore = tx.objectStore('cards');
+    const nameIdx = cardsStore.index('by-normalizedName');
+    const aliasIdx = cardsStore.index('by-normalizedAlias');
+    for (const term of [normalizedName, ...normalizedAliases]) {
+      const byName = await nameIdx.get(term);
+      if (byName) throw new DuplicateCardError(byName, term);
+      const byAlias = await aliasIdx.get(term);
+      if (byAlias) throw new DuplicateCardError(byAlias, term);
+    }
+
+    // Recién aquí se escribe: carta, media, slot, copias en el mazo y bump.
+    record = {
+      id: cardId,
+      name: trimmedName,
+      normalizedName,
+      aliases,
+      normalizedAliases,
+      defaultZone: input.defaultZone ?? 'MAIN',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await cardsStore.put(record);
+
+    if (input.mediaBlob) {
+      await tx.objectStore('card_media').put({
+        cardId,
+        blob: input.mediaBlob,
+        mimeType: 'image/jpeg',
+        updatedAt: now,
+      });
+    }
+
+    await tx.objectStore('deck_slots').put({
+      deckId: input.deckId,
+      cardId,
+      zone: input.zone,
+      quantity: input.quantity,
+    });
+
+    const copiesStore = tx.objectStore('physical_copies');
+    for (let k = 0; k < physicalCopies; k++) {
+      await copiesStore.put({
+        id: generateId(),
+        cardId,
+        locationDeckId: input.deckId,
+        updatedAt: now,
+      });
+    }
+
+    await bumpChangesInTx(tx.objectStore('app_state'));
+    await tx.done;
+  } catch (err) {
+    // Atomicidad: cualquier fallo (validación o escritura) revierte todo.
+    try {
+      tx.abort();
+    } catch {
+      // La transacción ya terminó; no hay nada que revertir.
+    }
+    await tx.done.catch(() => {});
+    throw err;
+  }
+
+  setFuzzyCache(null);
+  broadcast({ type: 'cards-changed' });
+  return record;
+}

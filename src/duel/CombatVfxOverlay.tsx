@@ -1,5 +1,11 @@
 import type React from 'react';
-import { CROSS_LAYOUTS, SHARD_LAYOUTS, type CombatVfxState } from './duelUi';
+import {
+  CROSS_LAYOUTS,
+  SHARD_LAYOUTS,
+  type CombatVfxState,
+  type DamageVfxId,
+  type HealVfxId,
+} from './duelUi';
 
 /**
  * Shared stage wrapper for the transient combat VFX: same positioning and
@@ -35,14 +41,18 @@ function VfxAmount({
   sign,
   amount,
   tone,
+  compact = false,
 }: {
   sign: '+' | '-';
   amount: number;
   tone: keyof typeof VFX_AMOUNT_TONES;
+  compact?: boolean;
 }) {
   return (
     <div
-      className={`absolute left-1/2 top-1/2 font-black text-3xl sm:text-4xl tabular-nums ${VFX_AMOUNT_TONES[tone]}`}
+      className={`absolute left-1/2 top-1/2 font-black ${
+        compact ? 'text-base' : 'text-3xl sm:text-4xl'
+      } tabular-nums ${VFX_AMOUNT_TONES[tone]}`}
     >
       {sign}
       {amount}
@@ -186,38 +196,61 @@ export function PersistentDamageCracks({
  * - damage: multi-pass electric lightning strike + radial crater shockwave + shards
  * - halve: splitting & dripping crimson broken heart + droplets
  * - heal: 3D perspective expanding emerald-gold aura rings + light pillars + specular crosses
+ *
+ * La variante elegida en la galería (damageVfx/healVfx) recorta capas de
+ * este mismo efecto; 'off' deja solo el número. Halve sigue a damageVfx.
+ * `compact` + `idSuffix` son para las vistas previas de la galería.
  */
 export function CombatVfxOverlay({
   idx,
   activeVfx,
+  damageVfx = 'storm',
+  healVfx = 'aura',
+  compact = false,
+  idSuffix,
 }: {
   idx: 0 | 1;
   activeVfx: CombatVfxState | null | undefined;
+  damageVfx?: DamageVfxId;
+  healVfx?: HealVfxId;
+  compact?: boolean;
+  idSuffix?: string;
 }) {
   if (!activeVfx) return null;
-  const boltBloom = `url(#boltBloom-${idx})`;
-  const boltCorona = `url(#boltCorona-${idx})`;
-  const boltNode = `url(#boltNode-${idx})`;
+  const suffix = idSuffix ?? String(idx);
+  const boltBloom = `url(#boltBloom-${suffix})`;
+  const boltCorona = `url(#boltCorona-${suffix})`;
+  const boltNode = `url(#boltNode-${suffix})`;
 
   if (activeVfx.type === 'damage') {
+    if (damageVfx === 'off') {
+      return (
+        <VfxStage vfxKey={activeVfx.key}>
+          <VfxAmount sign="-" amount={activeVfx.amount} tone="damage" compact={compact} />
+        </VfxStage>
+      );
+    }
     return (
       <VfxStage vfxKey={activeVfx.key}>
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_58%_44%,rgba(251,113,133,0.46)_0%,rgba(244,63,94,0.2)_45%,transparent_78%)] animate-damage-flash" />
+        {damageVfx !== 'flash' && (
+          <>
         {/* Impact blast shockwave ring */}
         <div className="absolute left-1/2 top-1/2 w-36 h-36 rounded-full border-[3px] border-amber-300/80 shadow-[0_0_26px_rgba(244,63,94,0.95),inset_0_0_20px_rgba(251,146,60,0.65)] animate-impact-shockwave" />
+        {damageVfx === 'storm' && (
         <svg
           viewBox="0 0 200 120"
           preserveAspectRatio="none"
           className="absolute inset-0 w-full h-full mix-blend-screen animate-lightning-strike"
         >
           <defs>
-            <filter id={`boltBloom-${idx}`} x="-35%" y="-35%" width="170%" height="170%">
+            <filter id={`boltBloom-${suffix}`} x="-35%" y="-35%" width="170%" height="170%">
               <feGaussianBlur stdDeviation="3.8" />
             </filter>
-            <filter id={`boltCorona-${idx}`} x="-25%" y="-25%" width="150%" height="150%">
+            <filter id={`boltCorona-${suffix}`} x="-25%" y="-25%" width="150%" height="150%">
               <feGaussianBlur stdDeviation="1.3" />
             </filter>
-            <radialGradient id={`boltNode-${idx}`} cx="50%" cy="50%" r="50%">
+            <radialGradient id={`boltNode-${suffix}`} cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
               <stop offset="28%" stopColor="#fde047" stopOpacity="0.9" />
               <stop offset="62%" stopColor="#f43f5e" stopOpacity="0.45" />
@@ -246,6 +279,7 @@ export function CombatVfxOverlay({
             <path d={BOLT_TWIG_PATH} strokeWidth="0.4" opacity="0.82" />
           </g>
         </svg>
+        )}
 
         {SHARD_LAYOUTS.map((shard, sIdx) => (
           <svg
@@ -267,17 +301,27 @@ export function CombatVfxOverlay({
             <polygon points="2,1 14,4 11,14 3,11" fill="#e2e8f0" stroke="#475569" strokeWidth="1" />
           </svg>
         ))}
+          </>
+        )}
 
-        <VfxAmount sign="-" amount={activeVfx.amount} tone="damage" />
+        <VfxAmount sign="-" amount={activeVfx.amount} tone="damage" compact={compact} />
       </VfxStage>
     );
   }
 
   if (activeVfx.type === 'halve') {
+    if (damageVfx === 'off') {
+      return (
+        <VfxStage vfxKey={activeVfx.key}>
+          <VfxAmount sign="-" amount={activeVfx.amount} tone="halve" compact={compact} />
+        </VfxStage>
+      );
+    }
     return (
       <VfxStage vfxKey={activeVfx.key} className="flex items-center justify-center">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(244,63,94,0.42)_0%,rgba(190,18,60,0.16)_50%,transparent_80%)] animate-damage-flash" />
-        <svg viewBox="0 0 120 120" className="w-36 h-36 sm:w-44 sm:h-44 overflow-visible drop-shadow-[0_0_20px_rgba(244,63,94,0.95)]" aria-hidden="true">
+        {damageVfx !== 'flash' && (
+        <svg viewBox="0 0 120 120" className={`${compact ? 'w-14 h-14' : 'w-36 h-36 sm:w-44 sm:h-44'} overflow-visible drop-shadow-[0_0_20px_rgba(244,63,94,0.95)]`} aria-hidden="true">
           {/* Left heart half splitting left */}
           <path
             d="M56 28 C48 16 32 15 22 25 C12 35 12 52 22 63 L34 75 L34 88 A5 5 0 0 0 44 88 L44 84 L55 94 L55 76 L48 66 L58 55 L49 45 Z"
@@ -299,17 +343,29 @@ export function CombatVfxOverlay({
           <circle cx="62" cy="98" r="3.5" fill="#fb7185" className="animate-heart-drip delay-220" />
           <circle cx="79" cy="102" r="4" fill="#f43f5e" className="animate-heart-drip delay-170" />
         </svg>
-        <VfxAmount sign="-" amount={activeVfx.amount} tone="halve" />
+        )}
+        <VfxAmount sign="-" amount={activeVfx.amount} tone="halve" compact={compact} />
       </VfxStage>
     );
   }
 
+  if (healVfx === 'off') {
+    return (
+      <VfxStage vfxKey={activeVfx.key}>
+        <VfxAmount sign="+" amount={activeVfx.amount} tone="heal" compact={compact} />
+      </VfxStage>
+    );
+  }
   return (
     <VfxStage vfxKey={activeVfx.key} className="heal-vfx-stage">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_62%,rgba(52,211,153,0.42)_0%,rgba(16,185,129,0.16)_48%,transparent_80%)] animate-heal-shimmer" />
-      <div className="absolute left-1/2 top-1/2 w-52 h-52 rounded-full border-[3px] border-emerald-300/90 shadow-[0_0_24px_rgba(52,211,153,0.9),inset_0_0_18px_rgba(167,243,208,0.65)] animate-heal-ring-3d" />
-      <div className="absolute left-1/2 top-1/2 w-44 h-44 rounded-full border-2 border-amber-200/80 shadow-[0_0_18px_rgba(253,230,138,0.85)] animate-heal-ring-3d delay-130" />
-      {[16, 32, 50, 68, 84].map((leftPct, bIdx) => (
+      {healVfx !== 'crosses' && (
+        <>
+          <div className="absolute left-1/2 top-1/2 w-52 h-52 rounded-full border-[3px] border-emerald-300/90 shadow-[0_0_24px_rgba(52,211,153,0.9),inset_0_0_18px_rgba(167,243,208,0.65)] animate-heal-ring-3d" />
+          <div className="absolute left-1/2 top-1/2 w-44 h-44 rounded-full border-2 border-amber-200/80 shadow-[0_0_18px_rgba(253,230,138,0.85)] animate-heal-ring-3d delay-130" />
+        </>
+      )}
+      {healVfx !== 'rings' && [16, 32, 50, 68, 84].map((leftPct, bIdx) => (
         <div
           key={leftPct}
           style={
@@ -321,7 +377,7 @@ export function CombatVfxOverlay({
           className="vfx-heal-beam absolute bottom-0 w-2 h-28 rounded-full bg-gradient-to-t from-emerald-300/90 via-teal-200/45 to-transparent blur-[1.5px] opacity-0 animate-heal-beam"
         />
       ))}
-      {CROSS_LAYOUTS.map((cross, cIdx) => (
+      {healVfx !== 'rings' && CROSS_LAYOUTS.map((cross, cIdx) => (
         <svg
           key={cIdx}
           viewBox="0 0 24 24"
@@ -339,7 +395,7 @@ export function CombatVfxOverlay({
           <path fill="#ffffff" fillOpacity="0.7" d="M11 5.5h2v5.5h5.5v2H13v5.5h-2V13H5.5v-2H11z" />
         </svg>
       ))}
-      <VfxAmount sign="+" amount={activeVfx.amount} tone="heal" />
+      <VfxAmount sign="+" amount={activeVfx.amount} tone="heal" compact={compact} />
     </VfxStage>
   );
 }

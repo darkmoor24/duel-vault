@@ -23,7 +23,12 @@ Como se unen los dos catalogos (plan):
     base + `name_es` (string o null si Yugipedia no tiene nombre ES para
     esa carta). "Al menos con los nombres que tenga": las cartas sin
     `es_name` quedan en null y la app muestra el ingles (o el alias del
-    usuario, que tiene prioridad).
+    usuario, que tiene prioridad). Los campos extra del catalogo base se
+    preservan tal cual (dict(item)): si el catalogo trae `type` o
+    `card_type` (tipo de carta, item 7; se anade con
+    ml/enrich_catalog_type.py desde el cardinfo local), sobrevive al
+    unificado y build_art_hashes.py lo pasa al indice junto a name_es.
+    Tambien se puede enriquecer el unificado ya generado.
   - La API de Yugipedia no tiene Cargo habilitado para consultas externas
     (`cargoquery` da error), asi que se usa la API de MediaWiki:
     `action=query&titles=...&prop=revisions&rvsection=0` (solo la seccion

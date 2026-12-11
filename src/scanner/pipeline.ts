@@ -460,6 +460,7 @@ export function findTopKHashes(
       cardId: entry.cardId,
       name: entry.name,
       nameEs: entry.nameEs ?? null,
+      cardType: entry.cardType ?? null,
       hamming: dist,
       score: Math.max(0, 1 - dist / 64),
     });
@@ -548,6 +549,8 @@ export interface FuzzyTitleMatch {
   name: string;
   /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
   nameEs?: string | null;
+  /** Tipo de carta del índice, o null si no lo trae (zona por defecto). */
+  cardType?: string | null;
   score: number;
   /** Idioma del nombre contra el que mejor casó el texto OCR: 'es' si el
    *  título leído es el español, 'en' si es el inglés. Decide qué nombre se
@@ -561,6 +564,8 @@ export interface FuzzyTitleEntry {
   name: string;
   /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
   nameEs?: string | null;
+  /** Tipo de carta del índice, o null si no lo trae (zona por defecto). */
+  cardType?: string | null;
   /** Nombre normalizado en inglés (name_en). */
   normalizedEn: string;
   /** Nombre normalizado en español (name_es), si existe. */
@@ -596,7 +601,7 @@ export function matchTitleFuzzy(
     const best = Math.max(scoreEn, scoreEs);
     const matchedLang: 'en' | 'es' = scoreEs > scoreEn ? 'es' : 'en';
     if (best >= 0.3) {
-      scored.push({ cardId: entry.cardId, name: entry.name, nameEs: entry.nameEs ?? null, score: Number(best.toFixed(4)), matchedLang });
+      scored.push({ cardId: entry.cardId, name: entry.name, nameEs: entry.nameEs ?? null, cardType: entry.cardType ?? null, score: Number(best.toFixed(4)), matchedLang });
     }
   }
   scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -626,6 +631,8 @@ export interface VoteCandidate {
   name: string;
   /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
   nameEs?: string | null;
+  /** Tipo de carta del índice, o null si no lo trae (zona por defecto). */
+  cardType?: string | null;
   /** Idioma detectado por el OCR para esta carta ('es'/'en'), si el voto
    *  vino del título leído. Los votos por hash no lo tienen (el arte no
    *  tiene idioma); el ganador conserva el idioma si algún voto lo trajo. */
@@ -646,18 +653,19 @@ export class MultiFrameVoter {
   }
 
   winner(): (VoteCandidate & { votes: number }) | null {
-    const counts = new Map<number, { name: string; nameEs?: string | null; matchedLang?: 'en' | 'es'; votes: number }>();
+    const counts = new Map<number, { name: string; nameEs?: string | null; cardType?: string | null; matchedLang?: 'en' | 'es'; votes: number }>();
     for (const c of this.window) {
-      const cur = counts.get(c.cardId) ?? { name: c.name, nameEs: c.nameEs ?? null, votes: 0 };
+      const cur = counts.get(c.cardId) ?? { name: c.name, nameEs: c.nameEs ?? null, cardType: c.cardType ?? null, votes: 0 };
       cur.votes++;
       // Si algún voto de esta carta trajo idioma (OCR), el ganador lo lleva.
       if (c.matchedLang) cur.matchedLang = c.matchedLang;
+      if (c.cardType) cur.cardType = c.cardType;
       counts.set(c.cardId, cur);
     }
     let best: (VoteCandidate & { votes: number }) | null = null;
     for (const [cardId, v] of counts) {
       if (!best || v.votes > best.votes) {
-        best = { cardId, name: v.name, nameEs: v.nameEs ?? null, matchedLang: v.matchedLang, votes: v.votes };
+        best = { cardId, name: v.name, nameEs: v.nameEs ?? null, cardType: v.cardType ?? null, matchedLang: v.matchedLang, votes: v.votes };
       }
     }
     return best && best.votes >= 3 ? best : null;
@@ -688,34 +696,62 @@ export const ML_BASE = `${import.meta.env.BASE_URL}ml/`;
  * llamador debe avisar con mensaje claro, no romper la app.
  */
 export async function loadHashGallery(base = ML_BASE): Promise<HashGallery | null> {
+  let buf: ArrayBuffer;
+  let raw: {
+    image_id: number;
+    card_id: number;
+    name: string;
+    name_es?: string | null;
+    // Tipo de carta opcional (ítem 7): `type` es el campo que escribe
+    // ml/build_art_hashes.py; `card_type` se acepta por si el índice
+    // viene de otra fuente. Índices viejos no traen ninguno.
+    type?: string | null;
+    card_type?: string | null;
+  }[];
   try {
     const [binRes, idxRes] = await Promise.all([
       fetch(`${base}art_hashes.bin`),
       fetch(`${base}art_hash_index.json`),
     ]);
     if (!binRes.ok || !idxRes.ok) return null;
-    const buf = await binRes.arrayBuffer();
-    const raw = (await idxRes.json()) as {
-      image_id: number;
-      card_id: number;
-      name: string;
-      name_es?: string | null;
-    }[];
-    const hashes = new BigUint64Array(buf);
-    return {
-      hashes,
-      entries: raw.map((e, i) => ({
-        imageId: e.image_id,
-        cardId: e.card_id,
-        name: e.name,
-        // Índices viejos (antes del catálogo unificado) no traen name_es.
-        nameEs: e.name_es ?? null,
-        hash: hashes[i] ?? 0n,
-      })),
-    };
+    buf = await binRes.arrayBuffer();
+    raw = (await idxRes.json()) as typeof raw;
   } catch {
     return null;
   }
+  // Validación de sincronía índice<->binario: la posición i del índice es
+  // el hash i del .bin. Si no coinciden en longitud, cada hash quedaría
+  // asignado a otra carta en silencio; mejor un error claro y accionable
+  // (el llamador lo muestra) que una galería corrupta. Esto NO devuelve
+  // null: los archivos existen, están desincronizados.
+  if (!Array.isArray(raw)) {
+    throw new Error(
+      'art_hash_index.json no es una lista de entradas. Regenera el índice y los hashes juntos con ml/build_art_hashes.py.',
+    );
+  }
+  if (buf.byteLength % 8 !== 0) {
+    throw new Error(
+      `art_hashes.bin está truncado: ${buf.byteLength} bytes no es múltiplo de 8 (un hash uint64 por entrada). Regenera ambos archivos con ml/build_art_hashes.py.`,
+    );
+  }
+  const hashes = new BigUint64Array(buf);
+  if (raw.length !== hashes.length) {
+    throw new Error(
+      `Índice ML desincronizado: art_hash_index.json tiene ${raw.length} entradas y art_hashes.bin ${hashes.length} hashes. Regenera ambos juntos con ml/build_art_hashes.py y vuelve a desplegar.`,
+    );
+  }
+  return {
+    hashes,
+    entries: raw.map((e, i) => ({
+      imageId: e.image_id,
+      cardId: e.card_id,
+      name: e.name,
+      // Índices viejos (antes del catálogo unificado) no traen name_es.
+      nameEs: e.name_es ?? null,
+      cardType: e.type || e.card_type || null,
+      hash: hashes[i] ?? 0n,
+    })),
+  };
 }
 
 export interface CardScannerPipeline {

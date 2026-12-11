@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDuelSession } from '../src/core/db';
 import {
+  DEFAULT_DUEL_AUDIO,
   DRAW_PHASE_SECONDS,
+  clampDamageDelayMs,
+  loadDuelAudioFastSync,
+  sanitizeDuelAudioSettings,
   adjustPlayerCounter,
   advancePhase,
   applyDamage,
@@ -19,7 +23,16 @@ import {
   startTimer,
   undoLastAction,
 } from '../src/duel/engine';
-import { computeDuelSummary, rollFairCoin, rollFairDie } from '../src/duel/duelUi';
+import {
+  DEFAULT_DUEL_LAYOUT,
+  DUEL_LAYOUT_KEY,
+  computeDuelSummary,
+  damageVfxShakes,
+  loadDuelLayout,
+  rollFairCoin,
+  rollFairDie,
+  saveDuelLayout,
+} from '../src/duel/duelUi';
 import {
   createInitialDuelStoreState,
   duelReducer,
@@ -225,5 +238,89 @@ describe('duel-panel engine', () => {
 
     state = duelReducer(state, { type: 'MODAL_CLOSE' });
     expect(state.activeModal).toBeNull();
+  });
+
+  it('only Relampago/Impacto shake; Destello and Sin efecto do not', () => {
+    expect(damageVfxShakes('storm')).toBe(true);
+    expect(damageVfxShakes('impact')).toBe(true);
+    expect(damageVfxShakes('flash')).toBe(false);
+    expect(damageVfxShakes('off')).toBe(false);
+  });
+
+  it('clamps damageDelayMs to 0..3000 and validates audio prefs on load', () => {
+    expect(clampDamageDelayMs(-50)).toBe(0);
+    expect(clampDamageDelayMs(800.9)).toBe(800);
+    expect(clampDamageDelayMs(99999)).toBe(3000);
+    expect(clampDamageDelayMs(Number.NaN)).toBe(DEFAULT_DUEL_AUDIO.damageDelayMs);
+    expect(clampDamageDelayMs('800')).toBe(DEFAULT_DUEL_AUDIO.damageDelayMs);
+    expect(clampDamageDelayMs(undefined)).toBe(DEFAULT_DUEL_AUDIO.damageDelayMs);
+
+    expect(
+      sanitizeDuelAudioSettings({
+        damageMode: 'inventado' as never,
+        damageDelayMs: 99999,
+        damagePreset: '',
+        muted: 'si' as never,
+      }),
+    ).toEqual({ ...DEFAULT_DUEL_AUDIO, damageDelayMs: 3000 });
+    expect(
+      sanitizeDuelAudioSettings({ damageMode: 'custom', damageDelayMs: -1, muted: true }),
+    ).toMatchObject({ damageMode: 'custom', damageDelayMs: 0, muted: true });
+
+    const store = new Map<string, string>();
+    const stub = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', { value: stub, configurable: true });
+    try {
+      store.set(
+        'duel-vault-audio-v2',
+        JSON.stringify({ damageMode: 'custom', damageDelayMs: 123456, healPreset: 42 }),
+      );
+      const loaded = loadDuelAudioFastSync();
+      expect(loaded.damageMode).toBe('custom');
+      expect(loaded.damageDelayMs).toBe(3000);
+      expect(loaded.healPreset).toBe(DEFAULT_DUEL_AUDIO.healPreset);
+
+      store.set('duel-vault-audio-v2', JSON.stringify({ damageMode: 'nope', damageDelayMs: -5 }));
+      expect(loadDuelAudioFastSync()).toMatchObject({ damageMode: 'synth', damageDelayMs: 0 });
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { value: prev, configurable: true });
+    }
+  });
+
+  it('persists the chosen damage/heal VFX variants in layout prefs', () => {
+    const store = new Map<string, string>();
+    const stub = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', { value: stub, configurable: true });
+    try {
+      // Sin prefs guardadas: efecto completo por defecto.
+      expect(loadDuelLayout().damageVfx).toBe('storm');
+      expect(loadDuelLayout().healVfx).toBe('aura');
+
+      saveDuelLayout({ ...DEFAULT_DUEL_LAYOUT, damageVfx: 'flash', healVfx: 'off' });
+      expect(loadDuelLayout().damageVfx).toBe('flash');
+      expect(loadDuelLayout().healVfx).toBe('off');
+
+      // Prefs de antes de la galería (sin dvfx/hvfx) y valores inválidos
+      // caen al efecto completo, sin romper el resto del layout.
+      store.set(DUEL_LAYOUT_KEY, JSON.stringify({ p: [90, 0], pos: 'top', ir: 0, bg: 'grid' }));
+      const legacy = loadDuelLayout();
+      expect(legacy.damageVfx).toBe('storm');
+      expect(legacy.healVfx).toBe('aura');
+      expect(legacy.background).toBe('grid');
+
+      store.set(DUEL_LAYOUT_KEY, JSON.stringify({ dvfx: 'nope', hvfx: 42 }));
+      expect(loadDuelLayout().damageVfx).toBe('storm');
+      expect(loadDuelLayout().healVfx).toBe('aura');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { value: prev, configurable: true });
+    }
   });
 });

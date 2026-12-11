@@ -12,6 +12,7 @@ import {
   getDeckPhysicalStatus,
   getDeckValidity,
   importBackupZip,
+  listCardsWithLocations,
   migrateFromV1LocalStorage,
   prepareBackupZip,
   previewAssembleDeck,
@@ -270,6 +271,62 @@ describe('core-storage invariants', () => {
       Array.from(files.entries()).map(([name, data]) => ({ name, data })),
     );
     await expect(importBackupZip(svgZip)).rejects.toThrow(/MIME de imagen no permitido/);
+  });
+
+  it('ítem 15: sin mínimo 40 en Main no es válido ni listo; Extra/Side opcionales sin mínimo', async () => {
+    const deck = await createDeck('Listo Test', { enforceLimits: true, maxCopiesPerCard: 99 });
+    const card = await upsertCard({ name: 'Filler Card' });
+
+    await setDeckSlot(deck.id, card.id, 'MAIN', 39);
+    let report = await getDeckValidity(deck.id);
+    expect(report.mainCount).toBe(39);
+    expect(report.valid).toBe(false);
+    expect(report.readyToPlay).toBe(false);
+
+    // 40 en Main y 0 en Extra/Side: listo (Extra y Side no tienen mínimo).
+    await setDeckSlot(deck.id, card.id, 'MAIN', 40);
+    report = await getDeckValidity(deck.id);
+    expect(report.extraCount).toBe(0);
+    expect(report.sideCount).toBe(0);
+    expect(report.valid).toBe(true);
+    expect(report.readyToPlay).toBe(true);
+
+    // El máximo existente se respeta con reglas activas.
+    await setDeckSlot(deck.id, card.id, 'MAIN', 61);
+    report = await getDeckValidity(deck.id);
+    expect(report.valid).toBe(false);
+    expect(report.readyToPlay).toBe(false);
+    expect(report.violations.some((v) => v.includes('máximo de 60'))).toBe(true);
+  });
+
+  it('ítem 15: en modo casual el mínimo 40 también manda para listo, sin violaciones de reglas', async () => {
+    const deck = await createDeck('Casual Listo', { enforceLimits: false, maxCopiesPerCard: 99 });
+    const card = await upsertCard({ name: 'Casual Filler' });
+
+    await setDeckSlot(deck.id, card.id, 'MAIN', 39);
+    let report = await getDeckValidity(deck.id);
+    expect(report.violations).toEqual([]);
+    expect(report.valid).toBe(false);
+    expect(report.readyToPlay).toBe(false);
+
+    await setDeckSlot(deck.id, card.id, 'MAIN', 40);
+    report = await getDeckValidity(deck.id);
+    expect(report.valid).toBe(true);
+    expect(report.readyToPlay).toBe(true);
+  });
+
+  it('ítem 5 core: la ubicación sin mazo se etiqueta Colección', async () => {
+    const card = await upsertCard({ name: 'Binder Card', addPhysicalCopies: 1 });
+    const summaries = await listCardsWithLocations();
+    const summary = summaries.find((s) => s.card.id === card.id);
+    expect(summary?.locations).toEqual([
+      { deckId: BINDER_LOCATION, label: 'Colección', count: 1 },
+    ]);
+
+    const deck = await createDeck('Assemble Label');
+    await setDeckSlot(deck.id, card.id, 'MAIN', 1);
+    const plan = await previewAssembleDeck(deck.id);
+    expect(plan.moves[0]?.fromLabel).toBe('Colección');
   });
 
   it('migrates v1 localStorage duel-state idempotently without deleting original key', async () => {
