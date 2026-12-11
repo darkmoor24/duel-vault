@@ -5,6 +5,9 @@ import {
   HybridScannerPipeline,
   MultiFrameVoter,
   TITLE_ROI,
+  WARP_OUT_HEIGHT,
+  WARP_OUT_WIDTH,
+  centeredQuad,
   computeArtHash,
   ctcGreedyDecode,
   evaluateQuality,
@@ -14,13 +17,17 @@ import {
   hammingDistance,
   isHashConfident,
   laplacianVariance,
+  mapObjectCoverPoint,
   mapObjectCoverRect,
   matchTitleFuzzy,
   normalizeCodeQuery,
   normalizeSetCode,
   preprocessTitle,
+  quadArea,
   roiToPixels,
+  warpQuadToRect,
   type HashGallery,
+  type QuadPoint,
   type SetCodeEntry,
 } from '../src/scanner/pipeline';
 import type { RgbImage } from '../src/scanner/types';
@@ -306,5 +313,111 @@ describe('Base ML: el worker necesita la base ABSOLUTA de la pagina', () => {
     expect(
       new URL(prodMlBase, 'https://darkmoor24.github.io/duel-vault/').href,
     ).not.toBe('https://darkmoor24.github.io/duel-vault/assets/ml/');
+  });
+});
+
+describe('Marco poligonal: warp de perspectiva (homografía)', () => {
+  // Patrón determinista: cada píxel es único (r=x, g=y, b=(x+y)%256).
+  const pattern = (w: number, h: number) =>
+    makeImage(w, h, (x, y) => [x % 256, y % 256, (x + y) % 256]);
+
+  it('cuadrilátero identidad = misma imagen (salida 59:86)', () => {
+    const src = pattern(59, 86);
+    const quad: [QuadPoint, QuadPoint, QuadPoint, QuadPoint] = [
+      { x: 0, y: 0 },
+      { x: 59, y: 0 },
+      { x: 59, y: 86 },
+      { x: 0, y: 86 },
+    ];
+    const out = warpQuadToRect(src, quad, 59, 86);
+    expect(out.width).toBe(59);
+    expect(out.height).toBe(86);
+    // Mapeo inverso en coords enteras = muestreo exacto (sin interpolación).
+    expect(Array.from(out.data)).toEqual(Array.from(src.data));
+  });
+
+  it('salida con aspecto 59:86 y contenido del cuadrilátero (traslación exacta)', () => {
+    // Fuente 118x172; el cuadrilátero es el rectángulo central de 59x86.
+    // A salida 59x86 el mapeo es traslación pura 1:1 (sin interpolación).
+    const src = pattern(118, 172);
+    const quad: [QuadPoint, QuadPoint, QuadPoint, QuadPoint] = [
+      { x: 59, y: 43 },
+      { x: 118, y: 43 },
+      { x: 118, y: 129 },
+      { x: 59, y: 129 },
+    ];
+    const at = (img: RgbImage, x: number, y: number) => {
+      const p = (y * img.width + x) * 4;
+      return [img.data[p], img.data[p + 1], img.data[p + 2]];
+    };
+    const out = warpQuadToRect(src, quad, 59, 86);
+    expect(out.width).toBe(59);
+    expect(out.height).toBe(86);
+    expect(at(out, 0, 0)).toEqual(at(src, 59, 43));
+    expect(at(out, 30, 40)).toEqual(at(src, 89, 83));
+    expect(at(out, 58, 85)).toEqual(at(src, 117, 128));
+  });
+
+  it('salida de trabajo 59:86 (354x516) y color sólido preservado', () => {
+    const solid = makeImage(200, 200, () => [12, 34, 56]);
+    const quad: [QuadPoint, QuadPoint, QuadPoint, QuadPoint] = [
+      { x: 10, y: 20 },
+      { x: 190, y: 30 },
+      { x: 180, y: 180 },
+      { x: 20, y: 170 },
+    ];
+    const out = warpQuadToRect(solid, quad, WARP_OUT_WIDTH, WARP_OUT_HEIGHT);
+    expect(out.width).toBe(WARP_OUT_WIDTH);
+    expect(out.height).toBe(WARP_OUT_HEIGHT);
+    expect(out.width / out.height).toBeCloseTo(59 / 86, 3);
+    // Cualquier cuadrilátero de una imagen sólida es sólido.
+    expect(out.data[0]).toBe(12);
+    expect(out.data[1]).toBe(34);
+    expect(out.data[2]).toBe(56);
+    const mid = ((100 * out.width + 100) * 4);
+    expect(out.data[mid]).toBe(12);
+    expect(out.data[mid + 1]).toBe(34);
+    expect(out.data[mid + 2]).toBe(56);
+  });
+
+  it('cuadrilátero degenerado no rompe: devuelve imagen negra del tamaño pedido', () => {
+    const src = pattern(59, 86);
+    const quad: [QuadPoint, QuadPoint, QuadPoint, QuadPoint] = [
+      { x: 10, y: 10 },
+      { x: 10, y: 10 },
+      { x: 10, y: 10 },
+      { x: 10, y: 10 },
+    ];
+    const out = warpQuadToRect(src, quad, 59, 86);
+    expect(out.width).toBe(59);
+    expect(out.height).toBe(86);
+    expect(out.data[0]).toBe(0);
+    expect(out.data[3]).toBe(255);
+  });
+
+  it('mapObjectCoverPoint coincide con las esquinas del rect', () => {
+    // Vídeo 1280x720 mostrado en 640x360 sin recorte: factor 0.5 exacto.
+    const tl = mapObjectCoverPoint(1280, 720, 640, 360, { x: 64, y: 36 });
+    expect(tl.x).toBeCloseTo(128);
+    expect(tl.y).toBeCloseTo(72);
+    const br = mapObjectCoverPoint(1280, 720, 640, 360, { x: 384, y: 216 });
+    expect(br.x).toBeCloseTo(768);
+    expect(br.y).toBeCloseTo(432);
+  });
+
+  it('centeredQuad: rectángulo centrado con aspecto 59:86', () => {
+    const q = centeredQuad(0.86, 360, 480);
+    // Centro en (0.5, 0.5) y alto = 86% del preview.
+    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
+    const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+    expect(cx).toBeCloseTo(0.5);
+    expect(cy).toBeCloseTo(0.5);
+    const wFrac = q[1].x - q[0].x;
+    const hFrac = q[3].y - q[0].y;
+    expect(hFrac).toBeCloseTo(0.86);
+    expect((wFrac * 360) / (hFrac * 480)).toBeCloseTo(59 / 86, 3);
+    expect(quadArea(q)).toBeGreaterThan(0.5);
+    // Un cuadrilátero colapsado tiene área ~0 (el modal no lo acepta).
+    expect(quadArea([q[0], q[0], q[0], q[0]])).toBe(0);
   });
 });

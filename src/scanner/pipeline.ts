@@ -87,6 +87,201 @@ export function mapObjectCoverRect(
   };
 }
 
+/** Punto en el plano (px de vídeo o fracción del preview, según el uso). */
+export interface QuadPoint {
+  x: number;
+  y: number;
+}
+
+/** Mapeo object-cover para un PUNTO: del elemento <video> (CSS px) a píxeles
+ *  reales del vídeo. Misma geometría que mapObjectCoverRect. */
+export function mapObjectCoverPoint(
+  videoWidth: number,
+  videoHeight: number,
+  elementWidth: number,
+  elementHeight: number,
+  point: QuadPoint,
+): QuadPoint {
+  const scale = Math.max(elementWidth / videoWidth, elementHeight / videoHeight);
+  const shownW = videoWidth * scale;
+  const shownH = videoHeight * scale;
+  const offsetX = (elementWidth - shownW) / 2;
+  const offsetY = (elementHeight - shownH) / 2;
+  return {
+    x: Math.max(0, (point.x - offsetX) / scale),
+    y: Math.max(0, (point.y - offsetY) / scale),
+  };
+}
+
+/** Cuadrilátero centrado (rectángulo) para el marco guía: alto = scale *
+ *  alto del preview y aspecto 59:86. Coordenadas en fracciones del preview
+ *  (0..1), orden [sup-izq, sup-der, inf-der, inf-izq]. */
+export function centeredQuad(
+  scale: number,
+  previewW: number,
+  previewH: number,
+): [QuadPoint, QuadPoint, QuadPoint, QuadPoint] {
+  const h = scale * previewH;
+  const w = (h * FRAME_ASPECT_W) / FRAME_ASPECT_H;
+  const cx = previewW / 2;
+  const cy = previewH / 2;
+  const x0 = (cx - w / 2) / previewW;
+  const x1 = (cx + w / 2) / previewW;
+  const y0 = (cy - h / 2) / previewH;
+  const y1 = (cy + h / 2) / previewH;
+  return [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+  ];
+}
+
+/** Área de un cuadrilátero (fórmula de la lazada). Sirve para no dejar que
+ *  el marco colapse a una línea al arrastrar una esquina. */
+export function quadArea(quad: readonly QuadPoint[]): number {
+  let sum = 0;
+  for (let i = 0; i < quad.length; i++) {
+    const a = quad[i]!;
+    const b = quad[(i + 1) % quad.length]!;
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+/** Tamaño de salida del warp de perspectiva: rectángulo 59:86. 354x516 px
+ *  es suficiente para el hash (que baja a 9x8) y el título (48 px de alto)
+ *  sin frenar el bucle en vivo (~300 ms por frame). */
+export const WARP_OUT_WIDTH = 354;
+export const WARP_OUT_HEIGHT = 516;
+
+/**
+ * Resuelve la homografía (DLT, 8 incógnitas, h33=1) que lleva el rectángulo
+ * destino (0,0)-(dstW,dstH) al cuadrilátero origen `src`. Devuelve los 8
+ * coeficientes [h11,h12,h13,h21,h22,h23,h31,h32] o null si el cuadrilátero
+ * es degenerado (sistema singular).
+ */
+function solveHomography(
+  src: readonly QuadPoint[],
+  dstW: number,
+  dstH: number,
+): number[] | null {
+  const dst: QuadPoint[] = [
+    { x: 0, y: 0 },
+    { x: dstW, y: 0 },
+    { x: dstW, y: dstH },
+    { x: 0, y: dstH },
+  ];
+  // Sistema A·h = b (8x8), con h = [h11,h12,h13,h21,h22,h23,h31,h32].
+  const a: number[][] = [];
+  const b: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const u = dst[i]!.x;
+    const v = dst[i]!.y;
+    const x = src[i]!.x;
+    const y = src[i]!.y;
+    a.push([u, v, 1, 0, 0, 0, -u * x, -v * x]);
+    b.push(x);
+    a.push([0, 0, 0, u, v, 1, -u * y, -v * y]);
+    b.push(y);
+  }
+  // Eliminación gaussiana con pivoteo parcial.
+  const n = 8;
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < n; row++) {
+      if (Math.abs(a[row]![col]!) > Math.abs(a[pivot]![col]!)) pivot = row;
+    }
+    if (Math.abs(a[pivot]![col]!) < 1e-9) return null;
+    if (pivot !== col) {
+      [a[col], a[pivot]] = [a[pivot]!, a[col]!];
+      [b[col], b[pivot]] = [b[pivot]!, b[col]!];
+    }
+    for (let row = col + 1; row < n; row++) {
+      const f = a[row]![col]! / a[col]![col]!;
+      for (let k = col; k < n; k++) a[row]![k]! -= f * a[col]![k]!;
+      b[row]! -= f * b[col]!;
+    }
+  }
+  const h = new Array<number>(n).fill(0);
+  for (let row = n - 1; row >= 0; row--) {
+    let s = b[row]!;
+    for (let k = row + 1; k < n; k++) s -= a[row]![k]! * h[k]!;
+    h[row] = s / a[row]![row]!;
+  }
+  return h;
+}
+
+function sampleBilinear(image: RgbImage, x: number, y: number): [number, number, number] {
+  const w = image.width;
+  const h = image.height;
+  const cx = Math.max(0, Math.min(w - 1, x));
+  const cy = Math.max(0, Math.min(h - 1, y));
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = Math.min(w - 1, x0 + 1);
+  const y1 = Math.min(h - 1, y0 + 1);
+  const fx = cx - x0;
+  const fy = cy - y0;
+  const d = image.data;
+  const p00 = (y0 * w + x0) * 4;
+  const p10 = (y0 * w + x1) * 4;
+  const p01 = (y1 * w + x0) * 4;
+  const p11 = (y1 * w + x1) * 4;
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  return [
+    lerp(lerp(d[p00] ?? 0, d[p10] ?? 0, fx), lerp(d[p01] ?? 0, d[p11] ?? 0, fx), fy),
+    lerp(lerp(d[p00 + 1] ?? 0, d[p10 + 1] ?? 0, fx), lerp(d[p01 + 1] ?? 0, d[p11 + 1] ?? 0, fx), fy),
+    lerp(lerp(d[p00 + 2] ?? 0, d[p10 + 2] ?? 0, fx), lerp(d[p01 + 2] ?? 0, d[p11 + 2] ?? 0, fx), fy),
+  ];
+}
+
+/**
+ * Warp de perspectiva: transforma el cuadrilátero `quad` (píxeles de la
+ * imagen origen, orden [sup-izq, sup-der, inf-der, inf-izq]) a un
+ * rectángulo de outWidth x outHeight. Mapeo inverso + interpolación
+ * bilineal; fuera de rango se toma el borde más cercano. Si el
+ * cuadrilátero es degenerado devuelve la imagen en negro (el quality gate
+ * la rechaza). Un cuadrilátero igual al rectángulo destino es la identidad.
+ */
+export function warpQuadToRect(
+  image: RgbImage,
+  quad: readonly [QuadPoint, QuadPoint, QuadPoint, QuadPoint],
+  outWidth: number,
+  outHeight: number,
+): RgbImage {
+  const out = new Uint8ClampedArray(outWidth * outHeight * 4);
+  const h = solveHomography(quad, outWidth, outHeight);
+  if (!h) {
+    for (let i = 3; i < out.length; i += 4) out[i] = 255;
+    return { width: outWidth, height: outHeight, data: out };
+  }
+  const [h11, h12, h13, h21, h22, h23, h31, h32] = h as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  for (let v = 0; v < outHeight; v++) {
+    for (let u = 0; u < outWidth; u++) {
+      const w = h31! * u + h32! * v + 1;
+      const sx = (h11! * u + h12! * v + h13!) / w;
+      const sy = (h21! * u + h22! * v + h23!) / w;
+      const [r, g, b] = sampleBilinear(image, sx, sy);
+      const o = (v * outWidth + u) * 4;
+      out[o] = r;
+      out[o + 1] = g;
+      out[o + 2] = b;
+      out[o + 3] = 255;
+    }
+  }
+  return { width: outWidth, height: outHeight, data: out };
+}
+
 function grayAt(image: RgbImage, x: number, y: number): number {
   const p = (y * image.width + x) * 4;
   return (

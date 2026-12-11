@@ -17,30 +17,32 @@ import {
   type FuzzySearchMatch,
 } from '../core/types';
 import { normalizeText } from '../core/normalize';
-import {
-  canvasToJpegBlob,
-  downscaleImageFile,
-  type DownscaledImage,
-} from '../shell/imageUtils';
+import { canvasToJpegBlob } from '../shell/imageUtils';
 import {
   ART_ROI,
   TITLE_ROI,
   HybridScannerPipeline,
   ML_BASE,
   MultiFrameVoter,
+  WARP_OUT_HEIGHT,
+  WARP_OUT_WIDTH,
+  centeredQuad,
   computeArtHash,
   evaluateQuality,
   findSetCodeMatches,
   fuseHashAndOcr,
   isHashConfident,
   loadHashGallery,
-  mapObjectCoverRect,
+  mapObjectCoverPoint,
   matchTitleFuzzy,
   normalizeCodeQuery,
   normalizeSetCode,
   preprocessTitle,
+  quadArea,
   roiToPixels,
+  warpQuadToRect,
   type HashGallery,
+  type QuadPoint,
   type SetCodeEntry,
   type SetCodeRow,
 } from './pipeline';
@@ -112,10 +114,23 @@ export function CardScannerModal({
 
   const [scanBusy, setScanBusy] = useState(false);
   const [captured, setCaptured] = useState(false);
-  // Marco guía ajustable: escala (fracción de la altura del preview) y
-  // desplazamiento en px desde el centro. El aspect 59:86 no cambia.
+  // Marco guía POLIGONAL (perspectiva): 4 vértices en fracciones del
+  // preview (0..1), orden [sup-izq, sup-der, inf-der, inf-izq]. Cada
+  // esquina se arrastra libre: el marco cubre la carta aunque esté en
+  // ángulo y el pipeline corrige la perspectiva con un warp (no el
+  // rectángulo envolvente). El deslizador + Centrar lo restablecen a un
+  // rectángulo centrado del tamaño del slider (frameScale).
   const [frameScale, setFrameScale] = useState(0.86);
-  const [framePos, setFramePos] = useState({ x: 0, y: 0 });
+  const [frameQuad, setFrameQuad] = useState<
+    [QuadPoint, QuadPoint, QuadPoint, QuadPoint]
+  >(() => centeredQuad(0.86, 360, 480));
+  // Flash blanco breve al capturar (efecto de obturador).
+  const [flash, setFlash] = useState(false);
+  // true cuando la confirmación fue por acuerdo título+imagen
+  // (auto-confirmación): se ocultan el marco, el slider/Centrar y el Top 3.
+  const [autoConfirmed, setAutoConfirmed] = useState(false);
+  // Aviso tras guardar sin cerrar el modal ("Carta agregada, ...").
+  const [savedMsg, setSavedMsg] = useState('');
   const [matches, setMatches] = useState<FuzzySearchMatch[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<FuzzySearchMatch | null>(null);
   const [matchSummary, setMatchSummary] = useState<CardPhysicalSummary | null>(null);
@@ -128,9 +143,11 @@ export function CardScannerModal({
   const [errorMsg, setErrorMsg] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const overlayRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
-  const frameDragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  // Arrastre del cuadrilátero: el cuerpo mueve los 4 vértices y cada
+  // esquina se mueve libre (pointer events; touch-action none en el marco).
+  const quadBodyDragRef = useRef<{ px: number; py: number; quad: QuadPoint[] } | null>(null);
+  const quadCornerDragRef = useRef<number | null>(null);
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const artCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const titleCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -152,12 +169,9 @@ export function CardScannerModal({
   const lastOcrAtRef = useRef(0);
   const confirmedRef = useRef(false);
   const cameraOnRef = useRef(false);
-  const downscaledRef = useRef<DownscaledImage | null>(null);
   const thumbUrlRef = useRef<string | null>(null);
 
   const releaseMedia = () => {
-    downscaledRef.current?.release();
-    downscaledRef.current = null;
     if (thumbUrlRef.current) {
       URL.revokeObjectURL(thumbUrlRef.current);
       thumbUrlRef.current = null;
@@ -172,94 +186,76 @@ export function CardScannerModal({
     if (videoRef.current) videoRef.current.srcObject = null;
   };
 
-  /** Limita el desplazamiento del marco para que no salga del preview. */
-  const clampFramePos = (x: number, y: number, scale: number) => {
+  /** Restablece el marco a un rectángulo centrado del tamaño del slider. */
+  const resetQuadToScale = (scale: number) => {
     const preview = previewRef.current;
-    if (!preview) return { x, y };
-    const r = preview.getBoundingClientRect();
-    const fh = scale * r.height;
-    const fw = (fh * 59) / 86;
-    return {
-      x: Math.max(-(r.width - fw) / 2, Math.min((r.width - fw) / 2, x)),
-      y: Math.max(-(r.height - fh) / 2, Math.min((r.height - fh) / 2, y)),
-    };
+    const r = preview?.getBoundingClientRect();
+    // El preview es 3:4 por CSS; si aún no está medido, 360x480 es el mismo aspecto.
+    const pw = r?.width ?? 360;
+    const ph = r?.height ?? 480;
+    setFrameScale(scale);
+    setFrameQuad(centeredQuad(scale, pw, ph));
   };
 
-  /** Arrastre del marco con 1 dedo (pointer events; touch-action none en el marco). */
-  const onFramePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+  /** Arrastre del cuerpo del marco (1 dedo): mueve los 4 vértices juntos,
+   *  sin que el cuadrilátero salga del preview. */
+  const onQuadBodyPointerDown = (e: ReactPointerEvent<SVGPolygonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    frameDragRef.current = { px: e.clientX, py: e.clientY, x: framePos.x, y: framePos.y };
+    quadBodyDragRef.current = { px: e.clientX, py: e.clientY, quad: frameQuad };
   };
-  const onFramePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = frameDragRef.current;
-    if (!d) return;
-    setFramePos(clampFramePos(d.x + (e.clientX - d.px), d.y + (e.clientY - d.py), frameScale));
-  };
-  const onFramePointerUp = () => {
-    frameDragRef.current = null;
-  };
-
-  // Redimensionado del marco por las esquinas (como un recorte): la esquina
-  // opuesta queda fija, el aspect 59:86 no cambia y el marco no sale del
-  // preview. El deslizador "Marco" sigue existiendo para ajuste fino.
-  const frameResizeRef = useRef<{
-    corner: 'tl' | 'tr' | 'bl' | 'br';
-    oppositeX: number;
-    oppositeY: number;
-    previewW: number;
-    previewH: number;
-  } | null>(null);
-
-  const onFrameResizePointerDown = (
-    e: ReactPointerEvent<HTMLDivElement>,
-    corner: 'tl' | 'tr' | 'bl' | 'br',
-  ) => {
-    e.stopPropagation();
-    const preview = previewRef.current;
-    const overlay = overlayRef.current;
-    if (!preview || !overlay) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const p = preview.getBoundingClientRect();
-    const r = overlay.getBoundingClientRect();
-    const oppositeX = corner === 'tl' || corner === 'bl' ? r.right - p.left : r.left - p.left;
-    const oppositeY = corner === 'tl' || corner === 'tr' ? r.bottom - p.top : r.top - p.top;
-    frameResizeRef.current = { corner, oppositeX, oppositeY, previewW: p.width, previewH: p.height };
-  };
-
-  const onFrameResizePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = frameResizeRef.current;
+  const onQuadBodyPointerMove = (e: ReactPointerEvent<SVGPolygonElement>) => {
+    const d = quadBodyDragRef.current;
     if (!d) return;
     const preview = previewRef.current;
     if (!preview) return;
-    const p = preview.getBoundingClientRect();
-    const px = e.clientX - p.left;
-    const py = e.clientY - p.top;
-    const isTop = d.corner === 'tl' || d.corner === 'tr';
-    const isLeft = d.corner === 'tl' || d.corner === 'bl';
-    // La esquina arrastrada sigue al puntero; la opuesta queda fija. El
-    // tamaño sale del eje que más limita (el aspect es fijo, así que un
-    // jalón horizontal también redimensiona).
-    const hFromY = isTop ? d.oppositeY - py : py - d.oppositeY;
-    const wFromX = isLeft ? d.oppositeX - px : px - d.oppositeX;
-    const hFromX = (wFromX * 86) / 59;
-    let newH = Math.min(hFromY, hFromX);
-    // El ancho también limita (la esquina no sale del preview).
-    const xBudget = isLeft ? d.oppositeX : d.previewW - d.oppositeX;
-    const yBudget = isTop ? d.oppositeY : d.previewH - d.oppositeY;
-    const maxH = Math.min(d.previewH, yBudget, (xBudget * 86) / 59);
-    newH = Math.min(maxH, Math.max(d.previewH * 0.3, newH));
-    if (!Number.isFinite(newH) || newH <= 0) return;
-    const newW = (newH * 59) / 86;
-    const cx = d.oppositeX + (isLeft ? -newW / 2 : newW / 2);
-    const cy = d.oppositeY + (isTop ? -newH / 2 : newH / 2);
-    const scale = newH / d.previewH;
-    setFrameScale(scale);
-    setFramePos(clampFramePos(cx - d.previewW / 2, cy - d.previewH / 2, scale));
+    const r = preview.getBoundingClientRect();
+    let dx = (e.clientX - d.px) / r.width;
+    let dy = (e.clientY - d.py) / r.height;
+    // Limita el desplazamiento para que ningún vértice salga del preview.
+    const xs = d.quad.map((p) => p.x + dx);
+    const ys = d.quad.map((p) => p.y + dy);
+    dx += Math.max(0, -Math.min(...xs)) - Math.max(0, Math.max(...xs) - 1);
+    dy += Math.max(0, -Math.min(...ys)) - Math.max(0, Math.max(...ys) - 1);
+    setFrameQuad(
+      d.quad.map((p) => ({ x: p.x + dx, y: p.y + dy })) as [
+        QuadPoint,
+        QuadPoint,
+        QuadPoint,
+        QuadPoint,
+      ],
+    );
+  };
+  const onQuadBodyPointerUp = () => {
+    quadBodyDragRef.current = null;
   };
 
-  const onFrameResizePointerUp = () => {
-    frameResizeRef.current = null;
+  /** Arrastre de una esquina (1 dedo): ese vértice se mueve libre, los
+   *  demás quedan fijos. No se deja colapsar el cuadrilátero (área mínima). */
+  const onQuadCornerPointerDown = (e: ReactPointerEvent<HTMLDivElement>, index: number) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    quadCornerDragRef.current = index;
+  };
+  const onQuadCornerPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const idx = quadCornerDragRef.current;
+    if (idx === null) return;
+    const preview = previewRef.current;
+    if (!preview) return;
+    const r = preview.getBoundingClientRect();
+    const nx = clamp01((e.clientX - r.left) / r.width);
+    const ny = clamp01((e.clientY - r.top) / r.height);
+    setFrameQuad((q) => {
+      const next = [...q] as [QuadPoint, QuadPoint, QuadPoint, QuadPoint];
+      next[idx] = { x: nx, y: ny };
+      return quadArea(next) > 0.002 ? next : q;
+    });
+  };
+  const onQuadCornerPointerUp = () => {
+    quadCornerDragRef.current = null;
   };
 
   const startStream = async () => {
@@ -332,7 +328,10 @@ export function CardScannerModal({
     pausedRef.current = false;
     setCaptured(false);
     setFrameScale(0.86);
-    setFramePos({ x: 0, y: 0 });
+    setFrameQuad(centeredQuad(0.86, 360, 480));
+    setAutoConfirmed(false);
+    setSavedMsg('');
+    setFlash(false);
     voterRef.current.reset();
     setGalleryState('loading');
     void loadHashGallery().then((g) => {
@@ -418,8 +417,7 @@ export function CardScannerModal({
   /** Congela la vista previa en el frame confirmado: pausa el vídeo y
    *  detiene el bucle en vivo para que no se vuelva a lanzar el
    *  reconocimiento tras una confirmación. "Volver a capturar" / "Seguir
-   *  escaneando" reanudan (resumeLive). Sin cámara (prueba de sanidad
-   *  por archivo) no hay nada que congelar. */
+   *  escaneando" reanudan (resumeLive). */
   const freezePreview = () => {
     if (!cameraOnRef.current) return;
     pausedRef.current = true;
@@ -429,10 +427,13 @@ export function CardScannerModal({
 
   /** Candidato identificado por el escáner: `name` es el canónico EN
    *  (para vincular con la colección y guardar) y `nameEs` el ES oficial
-   *  del índice, si existe. Lo visible es el ES; lo guardado, el EN. */
+   *  del índice, si existe. Lo visible es el ES; lo guardado, el EN.
+   *  `isFusion` = la confirmación fue por acuerdo entre el título leído y
+   *  la imagen (auto-confirmación): entonces se ocultan el marco, el
+   *  slider/Centrar y las sugerencias. */
   const confirmCandidate = async (
     candidate: { cardId: number; name: string; nameEs?: string | null },
-    how: string,
+    isFusion = false,
   ) => {
     if (confirmedRef.current) return;
     confirmedRef.current = true;
@@ -441,7 +442,9 @@ export function CardScannerModal({
     confirmedDisplayRef.current = display;
     freezePreview();
     setCardName(display);
-    setScan((s) => ({ ...s, info: `Confirmado por ${how}: "${display}"` }));
+    setAutoConfirmed(isFusion);
+    setSavedMsg('');
+    setScan((s) => ({ ...s, info: `Obtenido automáticamente: "${display}"` }));
     await captureThumbFromVideo();
     await linkCollectionMatch(candidate.name, display);
   };
@@ -532,15 +535,15 @@ export function CardScannerModal({
 
     if (gallery && isHashConfident(hashTop)) {
       const top = hashTop[0]!;
-      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info: `Hash: "${displayCardName(top.name, top.nameEs)}" (${top.hamming})` }));
+      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info: `Coincide con: "${displayCardName(top.name, top.nameEs)}"` }));
       drawDebug();
       if (capture) {
-        await confirmCandidate(top, 'captura: hash de arte');
+        await confirmCandidate(top);
       } else {
         voterRef.current.push({ cardId: top.cardId, name: top.name, nameEs: top.nameEs ?? null });
         const winner = voterRef.current.winner();
         if (winner) {
-          await confirmCandidate(winner, 'hash de arte');
+          await confirmCandidate(winner);
         }
       }
       return;
@@ -575,31 +578,31 @@ export function CardScannerModal({
             const fused = fuseHashAndOcr(hashTop, ocrCardId);
             const bestDisplay = displayCardName(best.name, best.nameEs);
             info = fused
-              ? `Hash + OCR coinciden: "${bestDisplay}"`
-              : `OCR: "${rawOcr}" -> "${bestDisplay}"`;
+              ? `Coincide con: "${bestDisplay}"`
+              : `Título leído: "${rawOcr}" → "${bestDisplay}"`;
             setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info }));
             drawDebug();
             if (capture) {
               if (fused) {
-                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs }, 'captura: OCR + hash');
+                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs }, true);
               }
-              // Sin fusión no se auto-confirma: el usuario elige 1 toque del Top 3.
+              // Sin acuerdo no se auto-confirma: el usuario elige 1 toque de las sugerencias.
             } else {
               voterRef.current.push({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs ?? null });
               const winner = voterRef.current.winner();
               if (winner) {
-                await confirmCandidate(winner, 'OCR + hash');
+                await confirmCandidate(winner, fused !== null);
               }
             }
             return;
           }
-          info = `OCR: "${rawOcr}" (sin coincidencia clara)`;
+          info = `Leí "${rawOcr}" pero no encontré esa carta`;
         } else if (rawOcr.trim()) {
-          info = `OCR: "${rawOcr}"`;
+          info = `Título leído: "${rawOcr}"`;
           setCardName(rawOcr);
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Error en OCR';
+        const msg = err instanceof Error ? err.message : 'No se pudo leer el título.';
         setOcrState('missing');
         setOcrError(msg);
         ocrRef.current?.dispose();
@@ -610,36 +613,59 @@ export function CardScannerModal({
     drawDebug();
   };
 
-  /** Captura un frame del vídeo, recorta arte/título con las ROIs exactas y lo evalúa. */
+  /** Captura un frame del vídeo, corrige la perspectiva del cuadrilátero y
+   *  lo evalúa. Solo se procesa lo que está DENTRO del marco: los 4
+   *  vértices (fracciones del preview) se mapean a píxeles del vídeo y el
+   *  warp transforma ese cuadrilátero a un rectángulo 59:86; arte y título
+   *  se recortan de ese rectángulo ya corregido (las ROIs no tocan nada
+   *  fuera del marco). El frame se baja a 960 px de ancho antes del warp
+   *  para no leer 1080p completo en cada frame del bucle en vivo. */
   const captureLiveFrame = async (capture = false) => {
     const video = videoRef.current;
-    const overlay = overlayRef.current;
+    const preview = previewRef.current;
     const frameCanvas = frameCanvasRef.current;
     const artCanvas = artCanvasRef.current;
     const titleCanvas = titleCanvasRef.current;
-    if (!video || !overlay || !frameCanvas || !artCanvas || !titleCanvas) return;
+    if (!video || !preview || !frameCanvas || !artCanvas || !titleCanvas) return;
     if (!video.videoWidth || !video.videoHeight) return;
     if (busyRef.current || confirmedRef.current) return;
     busyRef.current = true;
     setScanBusy(true);
     try {
-      frameCanvas.width = video.videoWidth;
-      frameCanvas.height = video.videoHeight;
+      const srcScale = Math.min(1, 960 / video.videoWidth);
+      frameCanvas.width = Math.max(1, Math.round(video.videoWidth * srcScale));
+      frameCanvas.height = Math.max(1, Math.round(video.videoHeight * srcScale));
       const fctx = frameCanvas.getContext('2d');
       if (!fctx) return;
-      fctx.drawImage(video, 0, 0);
+      fctx.drawImage(video, 0, 0, frameCanvas.width, frameCanvas.height);
 
+      const frameImage = getCanvasImage(frameCanvas);
+      if (!frameImage) return;
       const vRect = video.getBoundingClientRect();
-      const oRect = overlay.getBoundingClientRect();
-      const frameInVideo = mapObjectCoverRect(
-        video.videoWidth,
-        video.videoHeight,
-        vRect.width,
-        vRect.height,
-        { x: oRect.left - vRect.left, y: oRect.top - vRect.top, width: oRect.width, height: oRect.height },
-      );
-      const artRect = roiToPixels(frameInVideo, ART_ROI);
-      const titleRect = roiToPixels(frameInVideo, TITLE_ROI);
+      const pRect = preview.getBoundingClientRect();
+      // El vídeo llena el preview (absolute inset-0), así que las coords
+      // del preview son las del elemento <video>.
+      const quadVideo = frameQuad.map((pt) =>
+        mapObjectCoverPoint(
+          frameCanvas.width,
+          frameCanvas.height,
+          vRect.width,
+          vRect.height,
+          { x: pt.x * pRect.width, y: pt.y * pRect.height },
+        ),
+      ) as [QuadPoint, QuadPoint, QuadPoint, QuadPoint];
+      const warped = warpQuadToRect(frameImage, quadVideo, WARP_OUT_WIDTH, WARP_OUT_HEIGHT);
+      frameCanvas.width = WARP_OUT_WIDTH;
+      frameCanvas.height = WARP_OUT_HEIGHT;
+      const wctx = frameCanvas.getContext('2d');
+      if (!wctx) return;
+      const warpedData = wctx.createImageData(WARP_OUT_WIDTH, WARP_OUT_HEIGHT);
+      warpedData.data.set(warped.data);
+      wctx.putImageData(warpedData, 0, 0);
+
+      const frame = { x: 0, y: 0, width: WARP_OUT_WIDTH, height: WARP_OUT_HEIGHT };
+      const artRect = roiToPixels(frame, ART_ROI);
+      const titleRect = roiToPixels(frame, TITLE_ROI);
 
       const artW = 128;
       const artH = Math.max(1, Math.round((artW * artRect.height) / artRect.width));
@@ -663,13 +689,16 @@ export function CardScannerModal({
    * (pausa el vídeo y el bucle en vivo) y 2) DESPUÉS corre la
    * identificación sobre esa foto. El botón solo captura: nunca muestra
    * "Identificando…" ni se bloquea mientras se identifica (el progreso va
-   * en el texto "Analizando…" de abajo). */
+   * en el texto "Analizando…" de abajo). Al tocarlo hay un flash blanco
+   * breve (efecto de obturador) sobre el preview. */
   const handleCapture = async () => {
     if (!cameraOn || captured) return;
     if (confirmedRef.current) {
       resumeLive();
       return;
     }
+    setFlash(true);
+    window.setTimeout(() => setFlash(false), 160);
     pausedRef.current = true;
     videoRef.current?.pause();
     setCaptured(true);
@@ -687,10 +716,31 @@ export function CardScannerModal({
     confirmedRef.current = false;
     confirmedCanonicalRef.current = '';
     confirmedDisplayRef.current = '';
+    setAutoConfirmed(false);
     voterRef.current.reset();
     setScan(EMPTY_SCAN);
     setCaptured(false);
     void videoRef.current?.play().catch(() => {});
+  };
+
+  /** Tras guardar, NO se cierra el modal: se limpia el formulario, se
+   *  reanuda el escaneo en vivo y se avisa para enfocar otra carta. */
+  const resetAfterSave = () => {
+    setCardName('');
+    setCodeInput('');
+    codeInputRef.current = '';
+    setCodeSuggestions([]);
+    setAliasInput('');
+    setQuantity(1);
+    setMatches([]);
+    setSelectedMatch(null);
+    setMatchSummary(null);
+    setUpdateMatchedPhoto(false);
+    setCopyChoice('none');
+    setErrorMsg('');
+    releaseMedia();
+    resumeLive();
+    setSavedMsg('Carta agregada, enfoca otra para escanear');
   };
 
   /** Usa el texto crudo del OCR como nombre cuando no hubo coincidencia
@@ -807,13 +857,13 @@ export function CardScannerModal({
   const searchByCode = async () => {
     const q = normalizeCodeQuery(codeInput);
     if (!q) {
-      setErrorMsg('Escribe el código de la carta: el passcode de 8 dígitos o el código de set (ej. LAVD-ENS10).');
+      setErrorMsg('Escribe el código de la carta: el número de 8 dígitos impreso en la carta o el código de set (ej. LAVD-ENS10).');
       return;
     }
     if (!/^\d+$/.test(q)) {
       const rows = await loadSetCodes();
       if (!rows) {
-        setErrorMsg('Falta el archivo local public/ml/set_codes.json (se genera con python ml/build_set_codes.py); el passcode sí funciona sin él.');
+        setErrorMsg('Falta la lista de códigos de set en este dispositivo. Puedes buscar por el número de 8 dígitos, que no la necesita.');
         return;
       }
       const exact = rows.find((r) => r.norm === normalizeSetCode(q));
@@ -828,12 +878,12 @@ export function CardScannerModal({
     }
     const gallery = galleryRef.current;
     if (!gallery) {
-      setErrorMsg('La galería local no está instalada (public/ml/art_hashes.bin); el código no se puede buscar sin ella.');
+      setErrorMsg('Faltan los datos de las cartas en este dispositivo; sin ellos no puedo buscar por código.');
       return;
     }
     const entry = gallery.entries.find((e) => e.cardId === Number(q));
     if (!entry) {
-      setErrorMsg(`No hay ninguna carta con el código ${q} en la galería local. Revisa el número (son 8 dígitos).`);
+      setErrorMsg(`No hay ninguna carta con el código ${q}. Revisa el número (son 8 dígitos).`);
       return;
     }
     setErrorMsg('');
@@ -867,50 +917,6 @@ export function CardScannerModal({
   }, [cameraOn]);
 
   if (!open) return null;
-
-  /** Prueba de sanidad con archivo: la imagen cargada ES la carta completa. */
-  const handleSanityFile = async (file: File | undefined) => {
-    if (!file) return;
-    setErrorMsg('');
-    setOcrError('');
-    confirmedRef.current = false;
-    voterRef.current.reset();
-    try {
-      const img = await downscaleImageFile(file, 1200);
-      downscaledRef.current = img;
-      const frameCanvas = frameCanvasRef.current;
-      const artCanvas = artCanvasRef.current;
-      const titleCanvas = titleCanvasRef.current;
-      if (!frameCanvas || !artCanvas || !titleCanvas) return;
-      img.drawRegion(frameCanvas, 0, 0, img.width, img.height, 1200);
-      const frame = { x: 0, y: 0, width: frameCanvas.width, height: frameCanvas.height };
-      const artRect = roiToPixels(frame, ART_ROI);
-      const titleRect = roiToPixels(frame, TITLE_ROI);
-      const artW = 128;
-      const artH = Math.max(1, Math.round((artW * artRect.height) / artRect.width));
-      artCanvas.width = artW;
-      artCanvas.height = artH;
-      artCanvas.getContext('2d')?.drawImage(frameCanvas, artRect.x, artRect.y, artRect.width, artRect.height, 0, 0, artW, artH);
-      const titleW = Math.max(1, Math.round((48 * titleRect.width) / titleRect.height));
-      titleCanvas.width = titleW;
-      titleCanvas.height = 48;
-      titleCanvas.getContext('2d')?.drawImage(frameCanvas, titleRect.x, titleRect.y, titleRect.width, titleRect.height, 0, 0, titleW, 48);
-
-      // Miniatura JPEG para guardar (mismo flujo que antes).
-      const tCanvas = document.createElement('canvas');
-      img.drawRegion(tCanvas, 0, 0, img.width, img.height, 420);
-      const tBlob = await canvasToJpegBlob(tCanvas, 0.75);
-      if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
-      const url = URL.createObjectURL(tBlob);
-      thumbUrlRef.current = url;
-      setThumbBlob(tBlob);
-      setThumbUrl(url);
-
-      await processFrameCanvas();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error al procesar foto.');
-    }
-  };
 
   const handleSave = async () => {
     setErrorMsg('');
@@ -971,7 +977,8 @@ export function CardScannerModal({
       }
 
       onSaved();
-      onClose();
+      // No se cierra el modal: se limpia y se sigue escaneando.
+      resetAfterSave();
     } catch (err) {
       if (err instanceof DuplicateCardError) {
         setSelectedMatch({
@@ -995,18 +1002,18 @@ export function CardScannerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cyber-drawer w-full max-w-md sm:max-w-lg max-h-[92dvh] overflow-y-auto [scrollbar-gutter:stable] border-t sm:border border-cyan-400/30 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 safe-pb text-xs">
+      <div className="w-full h-[100dvh] overflow-y-auto [scrollbar-gutter:stable] p-3 sm:p-4 flex flex-col gap-3 safe-pb text-xs">
         <div className="flex items-center justify-between border-b border-cyan-400/15 pb-2.5">
           <div>
             <h2 className="font-black text-sm text-white">
               {deckContext ? `Escanear para ${deckContext.deckName} (${deckContext.zone})` : 'Escanear carta'}
             </h2>
-            <p className="text-slate-400">Cámara en vivo: centra la carta en el marco 59:86 y toca Capturar</p>
+            <p className="text-slate-400">Escaneo en tiempo real: centra la carta en el marco y toca Capturar</p>
           </div>
           <button
             type="button"
@@ -1020,15 +1027,17 @@ export function CardScannerModal({
           </button>
         </div>
 
-        {/* Cámara en vivo + marco guía 59:86. Contenedor vertical 3:4
+        {/* Cámara en vivo + marco guía poligonal. Contenedor vertical 3:4
             (no 16:9): en 16:9 el marco solo ocupaba ~33% del ancho y
             había que alejar mucho el celular, con la carta pequeña y
             poco nítida; en 3:4 ocupa ~79% y el celular se acerca más.
-            El shrink-0 es obligatorio: el drawer es flex-col con max-h
-            y, sin él, al aparecer el Top 3 el flex encoge este contenedor.
-            El aspect va en el contenedor (no en el <video>): la caja queda
-            reservada antes de que llegue el stream. */}
-        <div ref={previewRef} className="relative w-full aspect-[3/4] shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
+            El shrink-0 es obligatorio: el modal es flex-col con scroll y,
+            sin él, al aparecer las sugerencias el flex encoge este
+            contenedor. En pantallas anchas el preview se limita a 512 px
+            para no crecer de más; en el celular ocupa todo el ancho.
+            El marco es un cuadrilátero: cada esquina se arrastra libre
+            (perspectiva) y el cuerpo se arrastra para moverlo entero. */}
+        <div ref={previewRef} className="relative w-full max-w-lg mx-auto aspect-[3/4] shrink-0 bg-black rounded-xl overflow-hidden border border-zinc-800">
           <video
             ref={videoRef}
             autoPlay
@@ -1036,54 +1045,44 @@ export function CardScannerModal({
             playsInline
             className="absolute inset-0 h-full w-full object-cover bg-black"
           />
+          {flash && (
+            <div className="absolute inset-0 z-20 bg-white pointer-events-none" />
+          )}
           {captured && (
-            <div className="absolute top-2 left-2 px-2 py-1 rounded-full bg-black/70 text-emerald-200 text-[11px] font-semibold pointer-events-none">
+            <div className="absolute top-2 left-2 z-10 px-2 py-1 rounded-full bg-black/70 text-emerald-200 text-[11px] font-semibold pointer-events-none">
               Foto capturada
             </div>
           )}
-          <div
-            ref={overlayRef}
-            onPointerDown={onFramePointerDown}
-            onPointerMove={onFramePointerMove}
-            onPointerUp={onFramePointerUp}
-            onPointerCancel={onFramePointerUp}
-            className="absolute left-1/2 top-1/2 border-2 border-emerald-400/90 rounded-md touch-none cursor-grab active:cursor-grabbing"
-            style={{
-              aspectRatio: '59 / 86',
-              height: `${frameScale * 100}%`,
-              transform: `translate(calc(-50% + ${framePos.x}px), calc(-50% + ${framePos.y}px))`,
-            }}
-          >
-            {/* Tiradores de esquina: jala una esquina para acomodar el marco
-                a la foto (la opuesta queda fija, el aspect 59:86 no cambia).
-                El cuerpo del marco se sigue arrastrando para moverlo. */}
+          {/* Marco poligonal (se oculta al confirmar por acuerdo título+imagen). */}
+          <div className={`absolute inset-0 z-10 ${autoConfirmed ? 'invisible' : ''}`}>
+            <svg className="absolute inset-0 h-full w-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <polygon
+                points={frameQuad.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
+                fill="rgba(16, 185, 129, 0.06)"
+                stroke="rgba(52, 211, 153, 0.9)"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+                style={{ pointerEvents: 'all', cursor: 'grab', touchAction: 'none' }}
+                onPointerDown={onQuadBodyPointerDown}
+                onPointerMove={onQuadBodyPointerMove}
+                onPointerUp={onQuadBodyPointerUp}
+                onPointerCancel={onQuadBodyPointerUp}
+              />
+            </svg>
+            {/* Vértices: arrastra cada esquina libre para cubrir la carta
+                aunque esté en ángulo; el pipeline corrige la perspectiva. */}
             {cameraOn &&
-              (['tl', 'tr', 'bl', 'br'] as const).map((corner) => (
+              frameQuad.map((pt, i) => (
                 <div
-                  key={corner}
+                  key={i}
                   role="button"
-                  aria-label={`Redimensionar marco desde la esquina ${
-                    corner === 'tl'
-                      ? 'superior izquierda'
-                      : corner === 'tr'
-                        ? 'superior derecha'
-                        : corner === 'bl'
-                          ? 'inferior izquierda'
-                          : 'inferior derecha'
-                  }`}
-                  onPointerDown={(e) => onFrameResizePointerDown(e, corner)}
-                  onPointerMove={onFrameResizePointerMove}
-                  onPointerUp={onFrameResizePointerUp}
-                  onPointerCancel={onFrameResizePointerUp}
-                  className={`absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400 border-2 border-white shadow touch-none ${
-                    corner === 'tl'
-                      ? 'left-0 top-0 cursor-nwse-resize'
-                      : corner === 'tr'
-                        ? 'right-0 top-0 cursor-nesw-resize'
-                        : corner === 'bl'
-                          ? 'left-0 bottom-0 cursor-nesw-resize'
-                          : 'right-0 bottom-0 cursor-nwse-resize'
-                  }`}
+                  aria-label={`Mover la esquina ${i + 1} del marco`}
+                  onPointerDown={(e) => onQuadCornerPointerDown(e, i)}
+                  onPointerMove={onQuadCornerPointerMove}
+                  onPointerUp={onQuadCornerPointerUp}
+                  onPointerCancel={onQuadCornerPointerUp}
+                  className="absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400 border-2 border-white shadow touch-none cursor-grab"
+                  style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
                 />
               ))}
           </div>
@@ -1095,7 +1094,7 @@ export function CardScannerModal({
                 className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center gap-2"
               >
                 <CameraIcon className="w-4 h-4 text-white" />
-                Activar cámara en vivo
+                Activar el escaneo en tiempo real
               </button>
             </div>
           )}
@@ -1111,8 +1110,10 @@ export function CardScannerModal({
             {captured ? 'Volver a capturar' : 'Capturar'}
           </button>
         )}
-        {/* Marco ajustable: arrastra el recuadro para moverlo, desliza para su tamaño. */}
-        {cameraOn && (
+        {/* Marco ajustable: arrastra las esquinas para cubrir la carta y el
+            cuerpo para moverlo; el deslizador y Centrar lo restablecen a un
+            rectángulo centrado. Se oculta al confirmar por acuerdo título+imagen. */}
+        {cameraOn && !autoConfirmed && (
           <div className="flex items-center gap-2">
             <label htmlFor="frame-size" className="text-zinc-400 whitespace-nowrap">
               Marco
@@ -1123,21 +1124,14 @@ export function CardScannerModal({
               min={50}
               max={100}
               value={Math.round(frameScale * 100)}
-              onChange={(e) => {
-                const s = Number(e.target.value) / 100;
-                setFrameScale(s);
-                setFramePos((p) => clampFramePos(p.x, p.y, s));
-              }}
+              onChange={(e) => resetQuadToScale(Number(e.target.value) / 100)}
               className="flex-1 accent-emerald-500"
               aria-label="Tamaño del marco"
             />
             <span className="text-zinc-400 w-9 text-right">{Math.round(frameScale * 100)}%</span>
             <button
               type="button"
-              onClick={() => {
-                setFrameScale(0.86);
-                setFramePos({ x: 0, y: 0 });
-              }}
+              onClick={() => resetQuadToScale(0.86)}
               className="px-2 py-1 rounded-lg bg-zinc-800 text-zinc-200 font-semibold"
             >
               Centrar
@@ -1174,12 +1168,13 @@ export function CardScannerModal({
 
         {galleryState === 'missing' && (
           <p className="text-amber-400">
-            Galería de hashes no instalada en local (public/ml/art_hashes.bin). El escáner solo podrá usar OCR del título y el nombre manual.
+            Faltan los datos de las cartas en este dispositivo. El escáner solo podrá leer el título y usar el nombre manual.
           </p>
         )}
         {ocrState === 'missing' && ocrError && (
           <p className="text-amber-400">{ocrError}</p>
         )}
+        {savedMsg && <p className="text-emerald-300 font-semibold">{savedMsg}</p>}
         {scan.glarePct > 5 && (
           <p className="text-amber-300 font-medium">
             Inclina ligeramente la carta para evitar el reflejo
@@ -1187,8 +1182,9 @@ export function CardScannerModal({
         )}
         {scan.info && <p className="text-zinc-400">{scan.info}</p>}
 
-        {/* Top 3 por hash (1 toque) */}
-        {scan.hashTop.length > 0 && (
+        {/* Sugerencias por imagen (1 toque). Se ocultan al confirmar por
+            acuerdo título+imagen. */}
+        {!autoConfirmed && scan.hashTop.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {scan.hashTop.map((m) => (
               <button
@@ -1208,23 +1204,23 @@ export function CardScannerModal({
                 }}
                 className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
               >
-                {displayCardName(m.name, m.nameEs)} (Hamming {m.hamming})
+                {displayCardName(m.name, m.nameEs)}
               </button>
             ))}
           </div>
         )}
 
-        {/* Texto OCR sin coincidencia: usarlo como nombre (punto de partida editable).
-            Cubre el caso en que el OCR lee bien el título pero el fuzzy no casa
-            (ej. título ES sin `name_es` en el índice): antes no había forma de
-            elegir esa opción. */}
+        {/* Título leído sin coincidencia: usarlo como nombre (punto de partida
+            editable). Cubre el caso en que el título se lee bien pero no
+            casa con ninguna carta (ej. título ES sin nombre ES en los datos):
+            antes no había forma de elegir esa opción. */}
         {scan.rawOcr.trim() !== '' && !selectedMatch && !confirmedRef.current && (
           <button
             type="button"
             onClick={() => void useOcrText()}
             className="w-full py-2 px-3 rounded-xl border border-amber-500/50 bg-amber-950/40 text-amber-200 font-semibold text-left"
           >
-            Usar texto OCR como nombre: “{scan.rawOcr.trim()}”
+            Usar este título como nombre: “{scan.rawOcr.trim()}”
           </button>
         )}
 
@@ -1264,21 +1260,6 @@ export function CardScannerModal({
             ))}
           </div>
         )}
-
-        {/* Prueba de sanidad por archivo */}
-        <label className="py-2 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
-          <CameraIcon className="w-4 h-4 text-cyan-300" />
-          <span>Probar con una foto (prueba de sanidad)</span>
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              void handleSanityFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-        </label>
 
         {thumbUrl && (
           <img src={thumbUrl} alt="Captura" className="w-24 rounded-lg border border-zinc-700" />
@@ -1372,11 +1353,18 @@ export function CardScannerModal({
         {selectedMatch && matchSummary && (
           <div className="bg-amber-950/40 border border-amber-700/50 rounded-xl p-3 flex flex-col gap-2">
             <p className="font-semibold text-amber-200">
-              En tu colección ({matchSummary.totalCopies} copias):{' '}
+              En tu colección: {matchSummary.totalCopies}{' '}
+              {matchSummary.totalCopies === 1 ? 'copia' : 'copias'} en total
+            </p>
+            <p className="text-zinc-300">
               {[
-                ...matchSummary.inDecks.map((d) => `${d.count}× ${d.deckName}`),
-                ...(matchSummary.inBinder > 0 ? [`${matchSummary.inBinder}× Carpeta`] : []),
-              ].join(' · ') || '0 copias físicas aún'}
+                ...matchSummary.inDecks.map((d) => `${d.count} en ${d.deckName}`),
+                ...(matchSummary.inBinder > 0
+                  ? [
+                      `${matchSummary.inBinder} en la carpeta (guardadas, sin asignar a ningún mazo)`,
+                    ]
+                  : []),
+              ].join(' · ') || 'Aún no tienes copias físicas de esta carta'}
             </p>
             {thumbBlob && (
               <label className="flex items-center gap-2 text-zinc-300">
@@ -1407,7 +1395,7 @@ export function CardScannerModal({
                       checked={copyChoice === 'pull-from-binder'}
                       onChange={() => setCopyChoice('pull-from-binder')}
                     />
-                    Traer disponibles desde Carpeta ({matchSummary.inBinder} disp.)
+                    Traer desde la carpeta ({matchSummary.inBinder} disponibles)
                   </label>
                 )}
                 <label className="flex items-center gap-2">
@@ -1476,6 +1464,11 @@ export function CardScannerModal({
             ))}
           </div>
         </div>
+        {deckContext && (
+          <p className="text-zinc-500">
+            En un mazo el máximo es 3 copias por carta; en tu colección no hay límite.
+          </p>
+        )}
 
         {errorMsg && <p className="text-rose-400 font-medium">{errorMsg}</p>}
 

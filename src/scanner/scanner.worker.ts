@@ -42,9 +42,7 @@ export function ocrDictUrl(base = resolvedMlBase): string {
 }
 
 export const OCR_MODEL_MISSING_MSG =
-  'Modelo OCR no instalado en local: falta /ml/latin_PP-OCRv3_rec.onnx (el modelo latino de la era v4; ' +
-  'latin_PP-OCRv4_rec no existe oficialmente) o /ml/latin_dict.txt. ' +
-  'Copia los assets a public/ml/ con tu flujo local y reconstruye. El escáner sigue funcionando solo por hash de arte.';
+  'No encontré el lector de títulos en este dispositivo. El escáner seguirá funcionando solo con la imagen de la carta.';
 
 let session: ort.InferenceSession | null = null;
 let dict: string[] | null = null;
@@ -80,15 +78,15 @@ async function ensureReady(): Promise<void> {
       }
     }
     if (!session) {
-      throw new Error(
-        `${OCR_MODEL_MISSING_MSG} (detalle: ${lastErr instanceof Error ? lastErr.message : 'desconocido'})`,
-      );
+      // El detalle técnico va a la consola (para depurar), no al usuario.
+      console.error('[scanner.worker] No se pudo cargar el lector de títulos:', lastErr);
+      throw new Error(OCR_MODEL_MISSING_MSG);
     }
   } catch (err) {
-    initError =
-      err instanceof Error && err.message === OCR_MODEL_MISSING_MSG
-        ? err.message
-        : `${OCR_MODEL_MISSING_MSG} (detalle: ${err instanceof Error ? err.message : 'desconocido'})`;
+    initError = OCR_MODEL_MISSING_MSG;
+    if (err instanceof Error && err.message !== OCR_MODEL_MISSING_MSG) {
+      console.error('[scanner.worker] Error al iniciar el lector de títulos:', err);
+    }
     throw new Error(initError);
   }
 }
