@@ -528,6 +528,11 @@ export interface FuzzyTitleMatch {
   /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
   nameEs?: string | null;
   score: number;
+  /** Idioma del nombre contra el que mejor casó el texto OCR: 'es' si el
+   *  título leído es el español, 'en' si es el inglés. Decide qué nombre se
+   *  muestra: una carta en inglés debe mostrar su nombre en inglés aunque
+   *  el índice tenga `name_es`. */
+  matchedLang: 'en' | 'es';
 }
 
 export interface FuzzyTitleEntry {
@@ -551,18 +556,24 @@ export function matchTitleFuzzy(
   if (!queryNorm) return [];
   const scored: FuzzyTitleMatch[] = [];
   for (const entry of entries) {
-    let best = fuzzyTitleScore(queryNorm, entry.normalizedEn);
-    if (entry.normalizedEs) {
-      best = Math.max(best, fuzzyTitleScore(queryNorm, entry.normalizedEs));
-    }
-    // El Levenshtein puro ayuda con errores de 1-2 caracteres del OCR.
-    const lev = Math.max(
-      0,
-      1 - levenshtein(queryNorm, entry.normalizedEn) / Math.max(queryNorm.length, entry.normalizedEn.length),
+    // Puntuación por idioma, por separado: el inglés usa trigramas +
+    // Levenshtein, el español trigramas. El mejor de los dos es el score
+    // (idéntico al cálculo anterior) y el idioma ganador es `matchedLang`.
+    const scoreEn = Math.max(
+      fuzzyTitleScore(queryNorm, entry.normalizedEn),
+      // El Levenshtein puro ayuda con errores de 1-2 caracteres del OCR.
+      Math.max(
+        0,
+        1 - levenshtein(queryNorm, entry.normalizedEn) / Math.max(queryNorm.length, entry.normalizedEn.length),
+      ),
     );
-    best = Math.max(best, lev);
+    const scoreEs = entry.normalizedEs
+      ? fuzzyTitleScore(queryNorm, entry.normalizedEs)
+      : -1;
+    const best = Math.max(scoreEn, scoreEs);
+    const matchedLang: 'en' | 'es' = scoreEs > scoreEn ? 'es' : 'en';
     if (best >= 0.3) {
-      scored.push({ cardId: entry.cardId, name: entry.name, nameEs: entry.nameEs ?? null, score: Number(best.toFixed(4)) });
+      scored.push({ cardId: entry.cardId, name: entry.name, nameEs: entry.nameEs ?? null, score: Number(best.toFixed(4)), matchedLang });
     }
   }
   scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -592,6 +603,10 @@ export interface VoteCandidate {
   name: string;
   /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
   nameEs?: string | null;
+  /** Idioma detectado por el OCR para esta carta ('es'/'en'), si el voto
+   *  vino del título leído. Los votos por hash no lo tienen (el arte no
+   *  tiene idioma); el ganador conserva el idioma si algún voto lo trajo. */
+  matchedLang?: 'en' | 'es';
 }
 
 /** Votación sobre los últimos 5 frames válidos: gana con >= 3 votos. */
@@ -608,16 +623,18 @@ export class MultiFrameVoter {
   }
 
   winner(): (VoteCandidate & { votes: number }) | null {
-    const counts = new Map<number, { name: string; nameEs?: string | null; votes: number }>();
+    const counts = new Map<number, { name: string; nameEs?: string | null; matchedLang?: 'en' | 'es'; votes: number }>();
     for (const c of this.window) {
       const cur = counts.get(c.cardId) ?? { name: c.name, nameEs: c.nameEs ?? null, votes: 0 };
       cur.votes++;
+      // Si algún voto de esta carta trajo idioma (OCR), el ganador lo lleva.
+      if (c.matchedLang) cur.matchedLang = c.matchedLang;
       counts.set(c.cardId, cur);
     }
     let best: (VoteCandidate & { votes: number }) | null = null;
     for (const [cardId, v] of counts) {
       if (!best || v.votes > best.votes) {
-        best = { cardId, name: v.name, nameEs: v.nameEs ?? null, votes: v.votes };
+        best = { cardId, name: v.name, nameEs: v.nameEs ?? null, matchedLang: v.matchedLang, votes: v.votes };
       }
     }
     return best && best.votes >= 3 ? best : null;

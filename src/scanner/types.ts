@@ -26,11 +26,21 @@ export interface HashMatch {
   score: number;
 }
 
-/** Nombre que se muestra en la UI: el ES oficial si existe, si no el
- *  canónico en inglés. El inglés se conserva como clave canónica para
- *  guardar y matchear; esto solo decide lo visible. Prioridad completa:
- *  alias del usuario > `nameEs` > inglés (ver CardScannerModal). */
-export function displayCardName(name: string, nameEs?: string | null): string {
+/** Nombre que se muestra en la UI. El idioma lo decide lo que el OCR leyó
+ *  de la carta física (`matchedLang`): si el título leído es español se
+ *  muestra el ES oficial, si es inglés se muestra el inglés, aunque el
+ *  índice tenga `name_es`. Sin idioma detectado (hash solo, sin OCR) se
+ *  mantiene el ES si existe, si no el inglés. El inglés se conserva como
+ *  clave canónica para guardar y matchear; esto solo decide lo visible.
+ *  Prioridad completa: alias del usuario > nombre en el idioma detectado >
+ *  inglés (ver CardScannerModal). */
+export function displayCardName(
+  name: string,
+  nameEs?: string | null,
+  matchedLang?: 'en' | 'es',
+): string {
+  if (matchedLang === 'es') return nameEs ?? name;
+  if (matchedLang === 'en') return name;
   return nameEs ?? name;
 }
 

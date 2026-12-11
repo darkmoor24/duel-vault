@@ -31,6 +31,7 @@ import {
   type SetCodeEntry,
 } from '../src/scanner/pipeline';
 import type { RgbImage } from '../src/scanner/types';
+import { displayCardName } from '../src/scanner/types';
 
 function makeImage(width: number, height: number, fill: (x: number, y: number) => [number, number, number]): RgbImage {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -206,6 +207,19 @@ describe('Etapa 2: fuzzy bilingüe (trigramas + Levenshtein)', () => {
     const noEs = matchTitleFuzzy('blue-eyes white dragon', entries, 3);
     expect(noEs[0]?.nameEs).toBeNull();
   });
+
+  it('matchTitleFuzzy registra el idioma que casó (matchedLang): ES solo si el título leído es español', () => {
+    const entries = [
+      { cardId: '1', name: 'Dark Magician', nameEs: 'Mago Oscuro', normalizedEn: normalizeText('Dark Magician'), normalizedEs: normalizeText('Mago Oscuro') },
+      { cardId: '2', name: 'Diamond Dire Wolf', nameEs: 'Lobo Terrible de Diamantes', normalizedEn: normalizeText('Diamond Dire Wolf'), normalizedEs: normalizeText('Lobo Terrible de Diamantes') },
+    ];
+    // Título en español -> 'es' (se muestra el ES oficial).
+    expect(matchTitleFuzzy('mago oscuro', entries, 3)[0]?.matchedLang).toBe('es');
+    expect(matchTitleFuzzy('lobo terrible de diamantes', entries, 3)[0]?.matchedLang).toBe('es');
+    // Título en inglés -> 'en' (se muestra el inglés aunque haya name_es).
+    expect(matchTitleFuzzy('dark magician', entries, 3)[0]?.matchedLang).toBe('en');
+    expect(matchTitleFuzzy('diamond dire wolf', entries, 3)[0]?.matchedLang).toBe('en');
+  });
 });
 
 describe('Búsqueda por código (set code y passcode)', () => {
@@ -259,6 +273,34 @@ describe('Etapa 3: votación multi-frame', () => {
     expect(voter.winner()?.cardId).toBe(1);
     expect(voter.winner()?.name).toBe('Dark Magician');
     expect(voter.winner()?.nameEs).toBe('Mago Oscuro');
+  });
+
+  it('MultiFrameVoter conserva matchedLang del ganador (idioma detectado por el OCR)', () => {
+    const voter = new MultiFrameVoter();
+    // Votos por hash (sin idioma) + un voto por OCR en inglés: el ganador
+    // lleva 'en' para que una carta en inglés no se muestre en español.
+    voter.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro' });
+    voter.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro', matchedLang: 'en' });
+    voter.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro' });
+    expect(voter.winner()?.cardId).toBe(1);
+    expect(voter.winner()?.matchedLang).toBe('en');
+    // Y si el OCR leyó español, el ganador lleva 'es'.
+    const voterEs = new MultiFrameVoter();
+    voterEs.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro', matchedLang: 'es' });
+    voterEs.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro', matchedLang: 'es' });
+    voterEs.push({ cardId: 1, name: 'Dark Magician', nameEs: 'Mago Oscuro', matchedLang: 'es' });
+    expect(voterEs.winner()?.matchedLang).toBe('es');
+  });
+
+  it('displayCardName muestra el nombre en el idioma detectado por el OCR', () => {
+    // Título leído en español -> ES oficial.
+    expect(displayCardName('Dark Magician', 'Mago Oscuro', 'es')).toBe('Mago Oscuro');
+    // Título leído en inglés -> inglés, aunque haya name_es.
+    expect(displayCardName('Dark Magician', 'Mago Oscuro', 'en')).toBe('Dark Magician');
+    // Sin idioma detectado (hash solo, sin OCR) -> ES si existe, si no inglés.
+    expect(displayCardName('Dark Magician', 'Mago Oscuro')).toBe('Mago Oscuro');
+    expect(displayCardName('Blue-Eyes White Dragon', null)).toBe('Blue-Eyes White Dragon');
+    expect(displayCardName('Dark Magician', null, 'es')).toBe('Dark Magician');
   });
 
   it('matchTitleFuzzy casa "Guerrero Regenesis" (OCR sin tilde) con su nameEs', () => {

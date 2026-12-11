@@ -452,12 +452,12 @@ export function CardScannerModal({
    *  la imagen (auto-confirmación): entonces se ocultan el marco, el
    *  slider/Centrar y las sugerencias. */
   const confirmCandidate = async (
-    candidate: { cardId: number; name: string; nameEs?: string | null },
+    candidate: { cardId: number; name: string; nameEs?: string | null; matchedLang?: 'en' | 'es' },
     isFusion = false,
   ) => {
     if (confirmedRef.current) return;
     confirmedRef.current = true;
-    const display = displayCardName(candidate.name, candidate.nameEs);
+    const display = displayCardName(candidate.name, candidate.nameEs, candidate.matchedLang);
     confirmedCanonicalRef.current = candidate.name;
     confirmedDisplayRef.current = display;
     // Efecto de obturador también en la captura automática: la foto se
@@ -558,18 +558,22 @@ export function CardScannerModal({
 
     if (gallery && isHashConfident(hashTop)) {
       const top = hashTop[0]!;
-      setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info: `Coincide con: "${displayCardName(top.name, top.nameEs)}"` }));
-      drawDebug();
-      if (capture) {
-        await confirmCandidate(top);
-      } else {
+      if (!capture) {
+        // En vivo el hash confiado vota; el idioma lo pone el OCR cuando corre.
+        setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info: `Coincide con: "${displayCardName(top.name, top.nameEs)}"` }));
+        drawDebug();
         voterRef.current.push({ cardId: top.cardId, name: top.name, nameEs: top.nameEs ?? null });
         const winner = voterRef.current.winner();
         if (winner) {
           await confirmCandidate(winner);
         }
+        return;
       }
-      return;
+      // En captura NO se confirma solo por hash: se corre el OCR para
+      // detectar el idioma de la carta (una carta en inglés debe mostrar
+      // su nombre en inglés). Si el OCR no casa con el hash, se confirma
+      // por hash con el nombre en el idioma por defecto (ver abajo).
+      // Se cae al OCR de la siguiente sección.
     }
 
     // Hash con confianza baja/media: OCR quirúrgico del título (throttle 1.5 s
@@ -599,7 +603,7 @@ export function CardScannerModal({
           if (best && best.score >= 0.6) {
             const ocrCardId = Number(best.cardId);
             const fused = fuseHashAndOcr(hashTop, ocrCardId);
-            const bestDisplay = displayCardName(best.name, best.nameEs);
+            const bestDisplay = displayCardName(best.name, best.nameEs, best.matchedLang);
             info = fused
               ? `Coincide con: "${bestDisplay}"`
               : `Título leído: "${rawOcr}" → "${bestDisplay}"`;
@@ -607,11 +611,16 @@ export function CardScannerModal({
             drawDebug();
             if (capture) {
               if (fused) {
-                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs }, true);
+                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs, matchedLang: best.matchedLang }, true);
+              } else if (gallery && isHashConfident(hashTop)) {
+                // El OCR leyó un título pero no casó con el hash; el hash es
+                // confiado, así que se confirma por hash (sin idioma
+                // detectado, nombre en el idioma por defecto).
+                await confirmCandidate(hashTop[0]!);
               }
-              // Sin acuerdo no se auto-confirma: el usuario elige 1 toque de las sugerencias.
+              // Sin acuerdo y sin hash confiado no se auto-confirma: el usuario elige 1 toque de las sugerencias.
             } else {
-              voterRef.current.push({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs ?? null });
+              voterRef.current.push({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs ?? null, matchedLang: best.matchedLang });
               const winner = voterRef.current.winner();
               if (winner) {
                 await confirmCandidate(winner, fused !== null);
@@ -631,6 +640,12 @@ export function CardScannerModal({
         ocrRef.current?.dispose();
         ocrRef.current = null;
       }
+    }
+    // En captura, si el hash es confiado pero el OCR no leyó nada útil (o
+    // falló), se confirma por hash con el nombre en el idioma por defecto.
+    if (capture && gallery && isHashConfident(hashTop) && !confirmedRef.current) {
+      await confirmCandidate(hashTop[0]!);
+      return;
     }
     setScan((s) => ({ ...s, laplacian: quality.laplacianVariance, glarePct: quality.glarePct, valid: quality.valid, hashTop, rawOcr, info }));
     drawDebug();
