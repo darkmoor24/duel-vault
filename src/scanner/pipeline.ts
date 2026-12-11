@@ -441,12 +441,18 @@ export interface HashGallery {
   entries: ArtHashEntry[];
 }
 
+/** Base de los assets ML (public/ml/) relativa a la base de Vite: con
+ *  `base: './'` es './ml/' y funciona igual en local y bajo cualquier
+ *  subpath (GitHub Pages /duel-vault/). Nunca '/ml/' absoluto, que se
+ *  rompería bajo un subpath. */
+export const ML_BASE = `${import.meta.env.BASE_URL}ml/`;
+
 /**
  * Carga la galería de hashes. Los assets viven en local en la máquina del
  * usuario (no están en el repo a propósito); si faltan, devuelve null y el
  * llamador debe avisar con mensaje claro, no romper la app.
  */
-export async function loadHashGallery(base = '/ml/'): Promise<HashGallery | null> {
+export async function loadHashGallery(base = ML_BASE): Promise<HashGallery | null> {
   try {
     const [binRes, idxRes] = await Promise.all([
       fetch(`${base}art_hashes.bin`),

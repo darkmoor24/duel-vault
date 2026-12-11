@@ -3,7 +3,7 @@
 //   los recortes/resize en <canvas> oculto y transfiere el ArrayBuffer del
 //   tensor ya preprocesado (BGR, 48px, [-1,1], NCHW [1,3,48,W]).
 // - ONNX Runtime WebKit: executionProviders ['wasm'], numThreads 1, simd
-//   true, proxy false, wasmPaths '/ml/' (assets locales, sin CDN).
+//   true, proxy false, wasmPaths ML_BASE (assets locales, sin CDN).
 // - Si el modelo o el dict no están instalados en local (public/ml/ es
 //   flujo local del usuario y no está en el repo), falla con mensaje claro;
 //   el pipeline sigue en modo solo-hash.
@@ -22,10 +22,10 @@
 // el backend WebGPU y emite el wasm jsep de ~30 MB en el build. Solo
 // necesitamos el backend wasm single-thread.
 import * as ort from 'onnxruntime-web/wasm';
-import { ctcGreedyDecode } from './pipeline';
+import { ML_BASE, ctcGreedyDecode } from './pipeline';
 
-export const OCR_MODEL_URLS = ['/ml/latin_PP-OCRv3_rec.onnx', '/ml/latin_PP-OCRv4_rec.onnx'];
-export const OCR_DICT_URL = '/ml/latin_dict.txt';
+export const OCR_MODEL_URLS = [`${ML_BASE}latin_PP-OCRv3_rec.onnx`, `${ML_BASE}latin_PP-OCRv4_rec.onnx`];
+export const OCR_DICT_URL = `${ML_BASE}latin_dict.txt`;
 export const OCR_MODEL_MISSING_MSG =
   'Modelo OCR no instalado en local: falta /ml/latin_PP-OCRv3_rec.onnx (el modelo latino de la era v4; ' +
   'latin_PP-OCRv4_rec no existe oficialmente) o /ml/latin_dict.txt. ' +
@@ -39,7 +39,7 @@ async function ensureReady(): Promise<void> {
   if (session && dict) return;
   if (initError) throw new Error(initError);
   try {
-    ort.env.wasm.wasmPaths = '/ml/';
+    ort.env.wasm.wasmPaths = ML_BASE;
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.simd = true;
     ort.env.wasm.proxy = false;

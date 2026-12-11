@@ -29,6 +29,7 @@ public/ml/art_hashes.bin
 art_hash_index.json
 latin_PP-OCRv3_rec.onnx
 latin_dict.txt
+public/ml/set_codes.json
 scripts/
 public/ml/.wasm/
 specs.md

@@ -26,6 +26,7 @@ import {
   ART_ROI,
   TITLE_ROI,
   HybridScannerPipeline,
+  ML_BASE,
   MultiFrameVoter,
   computeArtHash,
   evaluateQuality,
@@ -715,7 +716,7 @@ export function CardScannerModal({
     if (setCodesRef.current) return setCodesRef.current;
     if (setCodesFailedRef.current) return null;
     try {
-      const res = await fetch('/ml/set_codes.json');
+      const res = await fetch(`${ML_BASE}set_codes.json`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const rows = (await res.json()) as SetCodeRow[];
       const entries: SetCodeEntry[] = rows.map(([code, cardId, name]) => ({
