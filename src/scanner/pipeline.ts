@@ -516,3 +516,59 @@ export class HybridScannerPipeline implements CardScannerPipeline {
     return matchTitleFuzzy(ocrText, this.fuzzyEntries, limit);
   }
 }
+
+/** Normaliza una consulta de código (set code o passcode): mayúsculas, sin espacios. */
+export function normalizeCodeQuery(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+/** Fila de public/ml/set_codes.json: [set_code, card_id, english_name]. */
+export type SetCodeRow = [string, number, string];
+
+/** Entrada de set code ya cargada: `code` es el código tal como lo trae
+ *  la API (ej. SR14-EN042) y `norm` su forma sin idioma. */
+export interface SetCodeEntry {
+  code: string;
+  norm: string;
+  cardId: number;
+  name: string;
+}
+
+/** Normaliza un set code quitando el segmento de idioma (2 letras tras
+ *  el guion): SR14-SP042 (impreso en la carta en español) y SR14-EN042
+ *  (el que trae la API) quedan igual, "SR14-042". Sin guion o sin
+ *  idioma (ej. AST-000) queda tal cual. También tolera el idioma a
+ *  medias mientras se escribe ("SR14-SP" -> "SR14-"). */
+export function normalizeSetCode(raw: string): string {
+  const code = normalizeCodeQuery(raw);
+  const full = /^([A-Z0-9]+)-([A-Z]{2})(.*)$/.exec(code);
+  if (full) return `${full[1]}-${full[3]}`;
+  const partial = /^([A-Z0-9]+)-([A-Z]{0,2})$/.exec(code);
+  if (partial) return `${partial[1]}-`;
+  return code;
+}
+
+/** Coincidencias de set code para una consulta ya normalizada: primero
+ *  prefijo, luego "contiene", hasta `limit`. La consulta debe tener al
+ *  menos 2 caracteres. */
+export function findSetCodeMatches(
+  queryNorm: string,
+  entries: SetCodeEntry[],
+  limit = 8,
+): SetCodeEntry[] {
+  if (queryNorm.length < 2) return [];
+  const out: SetCodeEntry[] = [];
+  for (const e of entries) {
+    if (e.norm.startsWith(queryNorm)) {
+      out.push(e);
+      if (out.length >= limit) return out;
+    }
+  }
+  for (const e of entries) {
+    if (!e.norm.startsWith(queryNorm) && e.norm.includes(queryNorm)) {
+      out.push(e);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}

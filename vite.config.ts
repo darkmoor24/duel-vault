@@ -108,7 +108,10 @@ export default defineConfig({
             urlPattern: /\/ml\/.*\.(onnx|bin|wasm|mjs|json|txt)$/,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'duel-vault-ml-v1',
+              // v2: sube la versión cada vez que cambien los assets de
+              // public/ml/ (índice, modelo, set_codes.json). CacheFirst
+              // seguiría sirviendo los viejos si el nombre no cambia.
+              cacheName: 'duel-vault-ml-v2',
               expiration: {
                 maxEntries: 16,
               },

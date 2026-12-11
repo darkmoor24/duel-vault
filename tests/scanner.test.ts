@@ -8,6 +8,7 @@ import {
   computeArtHash,
   ctcGreedyDecode,
   evaluateQuality,
+  findSetCodeMatches,
   findTopKHashes,
   glarePercent,
   hammingDistance,
@@ -15,9 +16,12 @@ import {
   laplacianVariance,
   mapObjectCoverRect,
   matchTitleFuzzy,
+  normalizeCodeQuery,
+  normalizeSetCode,
   preprocessTitle,
   roiToPixels,
   type HashGallery,
+  type SetCodeEntry,
 } from '../src/scanner/pipeline';
 import type { RgbImage } from '../src/scanner/types';
 
@@ -194,6 +198,34 @@ describe('Etapa 2: fuzzy bilingüe (trigramas + Levenshtein)', () => {
     expect(en[0]?.nameEs).toBe('Mago Oscuro');
     const noEs = matchTitleFuzzy('blue-eyes white dragon', entries, 3);
     expect(noEs[0]?.nameEs).toBeNull();
+  });
+});
+
+describe('Búsqueda por código (set code y passcode)', () => {
+  it('normalizeSetCode quita el idioma: SR14-SP042 casa con SR14-EN042', () => {
+    expect(normalizeSetCode('SR14-SP042')).toBe('SR14-042');
+    expect(normalizeSetCode('SR14-EN042')).toBe('SR14-042');
+    expect(normalizeSetCode('LAVD-ENS10')).toBe('LAVD-S10');
+    expect(normalizeSetCode('AST-000')).toBe('AST-000');
+    expect(normalizeSetCode('  lavd-ens10 ')).toBe('LAVD-S10');
+    // Idioma a medias mientras se escribe.
+    expect(normalizeSetCode('SR14-SP')).toBe('SR14-');
+    expect(normalizeSetCode('SR14-EN')).toBe('SR14-');
+    expect(normalizeCodeQuery('  lavd-ens10 ')).toBe('LAVD-ENS10');
+  });
+
+  it('findSetCodeMatches: prefijo antes que contiene, mínimo 2 caracteres', () => {
+    const rows: SetCodeEntry[] = [
+      { code: 'LAVD-ENS10', norm: normalizeSetCode('LAVD-ENS10'), cardId: 27204311, name: 'Nibiru, the Primal Being' },
+      { code: 'LAVD-EN001', norm: normalizeSetCode('LAVD-EN001'), cardId: 1, name: 'A' },
+      { code: 'MP22-EN261', norm: normalizeSetCode('MP22-EN261'), cardId: 27204311, name: 'Nibiru, the Primal Being' },
+      { code: 'SR14-EN042', norm: normalizeSetCode('SR14-EN042'), cardId: 95169481, name: 'Diamond Dire Wolf' },
+    ];
+    expect(findSetCodeMatches('LAVD', rows, 8).map((r) => r.code)).toEqual(['LAVD-ENS10', 'LAVD-EN001']);
+    // El código en español de la carta física casa con el EN de la API.
+    expect(findSetCodeMatches(normalizeSetCode('SR14-SP042'), rows, 8).map((r) => r.code)).toEqual(['SR14-EN042']);
+    expect(findSetCodeMatches(normalizeSetCode('LAVD-ENS10'), rows, 8).map((r) => r.code)).toEqual(['LAVD-ENS10']);
+    expect(findSetCodeMatches('L', rows, 8)).toEqual([]);
   });
 });
 

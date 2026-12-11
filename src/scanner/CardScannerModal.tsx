@@ -29,14 +29,19 @@ import {
   MultiFrameVoter,
   computeArtHash,
   evaluateQuality,
+  findSetCodeMatches,
   fuseHashAndOcr,
   isHashConfident,
   loadHashGallery,
   mapObjectCoverRect,
   matchTitleFuzzy,
+  normalizeCodeQuery,
+  normalizeSetCode,
   preprocessTitle,
   roiToPixels,
   type HashGallery,
+  type SetCodeEntry,
+  type SetCodeRow,
 } from './pipeline';
 import type { HashMatch, RgbImage } from './types';
 import { displayCardName } from './types';
@@ -92,6 +97,12 @@ export function CardScannerModal({
 
   const [cardName, setCardName] = useState('');
   const [codeInput, setCodeInput] = useState('');
+  const [codeSuggestions, setCodeSuggestions] = useState<
+    Array<{ key: string; code: string; cardId: number; name: string; nameEs?: string | null }>
+  >([]);
+  const codeInputRef = useRef('');
+  const setCodesRef = useRef<SetCodeEntry[] | null>(null);
+  const setCodesFailedRef = useRef(false);
   const [aliasInput, setAliasInput] = useState('');
   const [defaultZone, setDefaultZone] = useState<DefaultCardZone>(
     deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN',
@@ -306,6 +317,8 @@ export function CardScannerModal({
     setScan(EMPTY_SCAN);
     setCardName('');
     setCodeInput('');
+    codeInputRef.current = '';
+    setCodeSuggestions([]);
     setAliasInput('');
     setDefaultZone(deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN');
     setQuantity(1);
@@ -694,15 +707,122 @@ export function CardScannerModal({
     void linkCollectionMatch(text, text);
   };
 
-  /** Búsqueda por código (passcode de 8 dígitos impreso abajo en la carta):
-   *  el `card_id` de la galería local ES ese código, así que la búsqueda es
-   *  directa y 100% offline. Rescate cuando el escáner no identifica. El
-   *  código de set (ej. BOSH-EN034) NO sirve aquí: no está en los datos
-   *  locales (el índice solo trae card_id, nombre y name_es). */
-  const searchByCode = () => {
-    const digits = codeInput.replace(/\D/g, '');
-    if (!digits) {
-      setErrorMsg('Escribe el código de 8 dígitos de la carta (el número impreso abajo en la carta).');
+  /** Carga perezosa de public/ml/set_codes.json (38k códigos, ~1.7 MB):
+   *  solo cuando el usuario escribe en el campo de código. Si el archivo
+   *  no está, no se reintenta (el passcode sigue funcionando con la
+   *  galería). */
+  const loadSetCodes = async (): Promise<SetCodeEntry[] | null> => {
+    if (setCodesRef.current) return setCodesRef.current;
+    if (setCodesFailedRef.current) return null;
+    try {
+      const res = await fetch('/ml/set_codes.json');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const rows = (await res.json()) as SetCodeRow[];
+      const entries: SetCodeEntry[] = rows.map(([code, cardId, name]) => ({
+        code,
+        norm: normalizeSetCode(code),
+        cardId,
+        name,
+      }));
+      setCodesRef.current = entries;
+      return entries;
+    } catch {
+      setCodesFailedRef.current = true;
+      return null;
+    }
+  };
+
+  /** Sugerencias en vivo para el campo de código: passcode (prefijo del
+   *  card_id en la galería) + set codes (prefijo/contiene, sin importar
+   *  el idioma: SR14-SP042 casa con SR14-EN042). Máximo 8. */
+  const computeCodeSuggestions = (q: string, rows: SetCodeEntry[] | null) => {
+    const out: Array<{ key: string; code: string; cardId: number; name: string; nameEs?: string | null }> = [];
+    const gallery = galleryRef.current;
+    const byCardId = new Map<number, { name: string; nameEs?: string | null }>();
+    if (gallery) {
+      for (const e of gallery.entries) byCardId.set(e.cardId, e);
+    }
+    if (/^\d+$/.test(q) && q.length >= 3 && gallery) {
+      for (const e of gallery.entries) {
+        if (String(e.cardId).startsWith(q)) {
+          out.push({ key: `pass:${e.cardId}`, code: String(e.cardId), cardId: e.cardId, name: e.name, nameEs: e.nameEs ?? null });
+          if (out.length >= 4) break;
+        }
+      }
+    }
+    if (rows) {
+      for (const row of findSetCodeMatches(q, rows, 8)) {
+        if (out.some((s) => s.cardId === row.cardId)) continue;
+        const fromGallery = byCardId.get(row.cardId);
+        out.push({
+          key: `set:${row.code}`,
+          code: row.code,
+          cardId: row.cardId,
+          name: fromGallery?.name ?? row.name,
+          nameEs: fromGallery?.nameEs ?? null,
+        });
+        if (out.length >= 8) break;
+      }
+    }
+    return out;
+  };
+
+  /** Escribir en el campo de código busca en vivo (set code y passcode). */
+  const onCodeInputChange = (value: string) => {
+    codeInputRef.current = value;
+    setCodeInput(value);
+    const q = normalizeCodeQuery(value);
+    if (q.length < 2) {
+      setCodeSuggestions([]);
+      return;
+    }
+    setCodeSuggestions(computeCodeSuggestions(q, setCodesRef.current));
+    void loadSetCodes().then((rows) => {
+      // Solo si la consulta no cambió mientras cargaba el archivo.
+      if (normalizeCodeQuery(codeInputRef.current) !== q) return;
+      setCodeSuggestions(computeCodeSuggestions(q, rows));
+    });
+  };
+
+  /** Elegir una sugerencia de código: mismo flujo que el Top 3 (nombre
+   *  ES visible, vínculo con la colección por el canónico EN). */
+  const selectCodeSuggestion = (s: { cardId: number; name: string; nameEs?: string | null }) => {
+    const display = displayCardName(s.name, s.nameEs);
+    confirmedCanonicalRef.current = s.name;
+    confirmedDisplayRef.current = display;
+    freezePreview();
+    setCardName(display);
+    setCodeInput('');
+    codeInputRef.current = '';
+    setCodeSuggestions([]);
+    setScan((prev) => ({ ...prev, info: `"${display}"` }));
+    void linkCollectionMatch(s.name, display);
+  };
+
+  /** Búsqueda por código con el botón Buscar: acepta el passcode de 8
+   *  dígitos (card_id de la galería) o el código de set (ej. LAVD-ENS10
+   *  o SR14-SP042: el idioma no importa, SR14-SP042 casa con SR14-EN042).
+   *  Todo 100% offline con los datos locales. */
+  const searchByCode = async () => {
+    const q = normalizeCodeQuery(codeInput);
+    if (!q) {
+      setErrorMsg('Escribe el código de la carta: el passcode de 8 dígitos o el código de set (ej. LAVD-ENS10).');
+      return;
+    }
+    if (!/^\d+$/.test(q)) {
+      const rows = await loadSetCodes();
+      if (!rows) {
+        setErrorMsg('Falta el archivo local public/ml/set_codes.json (se genera con python ml/build_set_codes.py); el passcode sí funciona sin él.');
+        return;
+      }
+      const exact = rows.find((r) => r.norm === normalizeSetCode(q));
+      if (!exact) {
+        setErrorMsg(`No hay ninguna impresión con el código ${q}. Revisa el código o elige una sugerencia mientras escribes.`);
+        return;
+      }
+      const fromGallery = galleryRef.current?.entries.find((e) => e.cardId === exact.cardId);
+      selectCodeSuggestion({ cardId: exact.cardId, name: fromGallery?.name ?? exact.name, nameEs: fromGallery?.nameEs ?? null });
+      setErrorMsg('');
       return;
     }
     const gallery = galleryRef.current;
@@ -710,9 +830,9 @@ export function CardScannerModal({
       setErrorMsg('La galería local no está instalada (public/ml/art_hashes.bin); el código no se puede buscar sin ella.');
       return;
     }
-    const entry = gallery.entries.find((e) => e.cardId === Number(digits));
+    const entry = gallery.entries.find((e) => e.cardId === Number(q));
     if (!entry) {
-      setErrorMsg(`No hay ninguna carta con el código ${digits} en la galería local. Revisa el número (son 8 dígitos).`);
+      setErrorMsg(`No hay ninguna carta con el código ${q} en la galería local. Revisa el número (son 8 dígitos).`);
       return;
     }
     setErrorMsg('');
@@ -721,7 +841,7 @@ export function CardScannerModal({
     confirmedDisplayRef.current = display;
     freezePreview();
     setCardName(display);
-    setScan((s) => ({ ...s, info: `Código ${digits}: "${display}"` }));
+    setScan((s) => ({ ...s, info: `Código ${q}: "${display}"` }));
     void linkCollectionMatch(entry.name, display);
   };
 
@@ -1107,17 +1227,15 @@ export function CardScannerModal({
           </button>
         )}
 
-        {/* Rescate por código: el passcode de 8 dígitos impreso en la carta.
-            El `card_id` de la galería local ES ese código, así que la búsqueda
-            es directa y 100% offline; sirve cuando el escáner no identifica
-            (foil, título dañado, carta nueva en la galería). */}
+        {/* Rescate por código: passcode de 8 dígitos o código de set.
+            Busca en vivo al escribir (set code sin importar el idioma:
+            SR14-SP042 casa con SR14-EN042; LAVD-ENS10 = Nibiru). */}
         <div className="flex gap-2">
           <input
             type="text"
-            inputMode="numeric"
             value={codeInput}
-            onChange={(e) => setCodeInput(e.target.value)}
-            placeholder="Código de carta (8 dígitos)"
+            onChange={(e) => onCodeInputChange(e.target.value)}
+            placeholder="Código de carta (ej. LAVD-ENS10 o 95169481)"
             aria-label="Código de carta"
             className="flex-1 rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-amber-500"
           />
@@ -1129,6 +1247,22 @@ export function CardScannerModal({
             Buscar
           </button>
         </div>
+        {codeSuggestions.length > 0 && (
+          <div className="rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden">
+            {codeSuggestions.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => selectCodeSuggestion(s)}
+                className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-800"
+              >
+                <span className="font-mono text-amber-300">{s.code}</span>
+                {' — '}
+                <span className="text-zinc-100">{displayCardName(s.name, s.nameEs)}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Prueba de sanidad por archivo */}
         <label className="py-2 px-3 rounded-xl border border-dashed border-cyan-500/40 bg-slate-950/80 text-cyan-100 flex items-center justify-center gap-2 font-semibold cursor-pointer hover:border-cyan-300">
