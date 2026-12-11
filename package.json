@@ -12,7 +12,7 @@
     "prebuild": "npm run setup:ml",
     "build": "tsc -b && vite build",
     "predeploy": "npm install",
-    "deploy": "npm run build && gh-pages -d dist",
+    "deploy": "npm run build && node scripts/check-deploy-assets.mjs && gh-pages --nojekyll -d dist",
     "preview": "vite preview --host",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
