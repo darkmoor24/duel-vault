@@ -1062,7 +1062,7 @@ export function CardScannerModal({
                 stroke="rgba(52, 211, 153, 0.9)"
                 strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
-                style={{ pointerEvents: 'all', cursor: 'grab', touchAction: 'none' }}
+                style={{ pointerEvents: cameraOn ? 'all' : 'none', cursor: 'grab', touchAction: 'none' }}
                 onPointerDown={onQuadBodyPointerDown}
                 onPointerMove={onQuadBodyPointerMove}
                 onPointerUp={onQuadBodyPointerUp}
@@ -1087,7 +1087,7 @@ export function CardScannerModal({
               ))}
           </div>
           {!cameraOn && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+            <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60">
               <button
                 type="button"
                 onClick={() => void startStream()}
