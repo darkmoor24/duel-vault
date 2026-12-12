@@ -131,7 +131,6 @@ export function duelReducer(state: DuelStoreState, action: DuelAction): DuelStor
 export const duelSelectors = {
   playerLabel: (session: DuelSessionState, idx: 0 | 1): string =>
     session.players[idx].name || (idx === 0 ? 'J1' : 'J2'),
-  isBattlePhase: (session: DuelSessionState): boolean => session.turn.phase === 'BP',
   anyoneZeroLp: (session: DuelSessionState): boolean =>
     session.players[0].lp === 0 || session.players[1].lp === 0,
 };

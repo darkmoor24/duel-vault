@@ -166,6 +166,8 @@ function resetDuelState(
   players[1].lp = 8000;
   players[0].counter = 0;
   players[1].counter = 0;
+  players[0].normalSummonUsed = false;
+  players[1].normalSummonUsed = false;
   const after: [number, number] = [8000, 8000];
 
   return {
@@ -288,14 +290,26 @@ export function setActivePlayer(state: DuelSessionState, activePlayer: 0 | 1): D
 }
 
 export function endTurn(state: DuelSessionState): DuelSessionState {
+  const nextPlayer = state.turn.activePlayer === 0 ? 1 : 0;
+  const players = clonePlayers(state.players);
+  // El jugador que entra a su turno recupera su Normal Summon.
+  players[nextPlayer].normalSummonUsed = false;
   return {
     ...state,
+    players,
     turn: {
       number: state.turn.number + 1,
-      activePlayer: state.turn.activePlayer === 0 ? 1 : 0,
+      activePlayer: nextPlayer,
       phase: 'DP',
     },
   };
+}
+
+/** Marca/desmarca que el jugador ya hizo su Normal Summon este turno. */
+export function toggleNormalSummon(state: DuelSessionState, player: 0 | 1): DuelSessionState {
+  return updatePlayer(state, player, (p) => {
+    p.normalSummonUsed = !p.normalSummonUsed;
+  });
 }
 
 export function advancePhase(state: DuelSessionState): DuelSessionState {
@@ -373,6 +387,7 @@ function parseStoredPlayer(raw: unknown, fallback: DuelPlayerState): DuelPlayerS
     ...(typeof p.counterLabel === 'string' && p.counterLabel.trim()
       ? { counterLabel: p.counterLabel.trim().slice(0, 16) }
       : {}),
+    ...(p.normalSummonUsed === true ? { normalSummonUsed: true } : {}),
   };
 }
 

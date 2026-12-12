@@ -18,6 +18,7 @@ import {
   setPlayerName,
   startNewDuel,
   startTimer,
+  toggleNormalSummon,
   undoLastAction,
 } from './engine';
 import { DuelAudioEngine } from './audio';
@@ -366,7 +367,6 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
 
   const handleApplyLpAction = (kind: 'damage' | 'heal' | 'halve', overrideAmount?: number) => {
     if (!activeModal || activeModal.kind !== 'lp') return;
-    if (kind === 'damage' && !duelSelectors.isBattlePhase(session)) return;
     const idx = activeModal.player;
     const amount =
       overrideAmount !== undefined
@@ -614,6 +614,10 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
 
   const orderedPlayers: readonly [0 | 1, 0 | 1] = isLandscapeLayout ? [0, 1] : [1, 0];
 
+  const handleToggleNormalSummon = (idx: 0 | 1, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    commitSession(toggleNormalSummon(session, idx));
+  };
   const renderPlayerStage = (idx: 0 | 1) => (
     <PlayerStage
       idx={idx}
@@ -648,6 +652,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         });
       }}
       onAdjustCounter={(delta, e) => handleAdjustCounter(idx, delta, e)}
+      onToggleNormalSummon={(e) => handleToggleNormalSummon(idx, e)}
     />
   );
 
@@ -761,7 +766,6 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           player={activeModal.player}
           onClose={closeModal}
           session={session}
-          isBattlePhase={duelSelectors.isBattlePhase(session)}
           inputVal={activeModal.inputVal}
           setInputVal={(val) => patchActiveModal('lp', { inputVal: val })}
           handleApplyLpAction={handleApplyLpAction}

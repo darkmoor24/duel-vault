@@ -262,13 +262,11 @@ export function DuelLpModal({
   player,
   onClose,
   session,
-  isBattlePhase,
   inputVal,
   setInputVal,
   handleApplyLpAction,
   handleKeyPress,
 }: Omit<SessionProps, 'commitSession'> & {
-  isBattlePhase: boolean;
   inputVal: string;
   setInputVal: (val: string) => void;
   handleApplyLpAction: (kind: 'damage' | 'heal' | 'halve', overrideAmount?: number) => unknown;
@@ -364,9 +362,9 @@ export function DuelLpModal({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                disabled={!isBattlePhase || totalAmt <= 0}
+                disabled={totalAmt <= 0}
                 onClick={() => handleApplyLpAction('damage', totalAmt)}
-                title={isBattlePhase ? 'Aplicar daño' : 'El daño solo se aplica en Battle Phase'}
+                title="Aplicar daño"
                 className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-black text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/50"
               >
                 <MinusIcon className="w-4 h-4" />
@@ -382,11 +380,6 @@ export function DuelLpModal({
                 <span>Salud{cardQueue.length > 0 ? ` (${totalAmt})` : ''}</span>
               </button>
             </div>
-            {!isBattlePhase && (
-              <p className="text-[11px] text-amber-300/90 text-center font-semibold">
-                Cálculo de daño disponible solo en Battle Phase.
-              </p>
-            )}
 
             <button
               type="button"

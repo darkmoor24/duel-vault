@@ -75,6 +75,7 @@ export interface DuelPlayerState {
   name?: string;
   counter?: number;
   counterLabel?: string;
+  normalSummonUsed?: boolean;
 }
 
 export interface DuelTurnState {

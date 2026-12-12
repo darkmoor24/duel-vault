@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import {
+  CheckIcon,
   CounterCrystalIcon,
   EditPencilIcon,
   MinusIcon,
@@ -24,6 +25,7 @@ export interface PlayerStageProps {
   onOpenProfile: (e: React.MouseEvent) => void;
   onOpenCounter: (e: React.MouseEvent) => void;
   onAdjustCounter: (delta: number, e: React.MouseEvent) => void;
+  onToggleNormalSummon: (e: React.MouseEvent) => void;
 }
 
 /** Crack severity for the persistent damage overlay: 3 at/below 2000 LP, 2 below 5000, 1 below 8000. */
@@ -48,8 +50,10 @@ export function PlayerStage({
   onOpenProfile,
   onOpenCounter,
   onAdjustCounter,
+  onToggleNormalSummon,
 }: PlayerStageProps) {
   const player = session.players[idx];
+  const normalSummonUsed = player.normalSummonUsed === true;
   const isActive = session.turn.activePlayer === idx;
   const isCritical = lpValue <= 2000;
   const lpPercent = Math.max(0, Math.min(100, (lpValue / 8000) * 100));
@@ -217,6 +221,28 @@ export function PlayerStage({
             </div>
           </div>
         </div>
+
+        {/* Normal Summon marker: tap to mark this turn's summon as done */}
+        <button
+          id={`duel-normal-summon-${pid}`}
+          type="button"
+          onClick={(e) => onToggleNormalSummon(e)}
+          disabled={!duelActive}
+          aria-pressed={normalSummonUsed}
+          title={
+            normalSummonUsed
+              ? 'Normal Summon ya hecho este turno (toca para desmarcar)'
+              : 'Marcar Normal Summon hecho'
+          }
+          className={`flex items-center gap-1.5 px-3.5 min-h-[36px] py-1 rounded-full border text-xs font-black tracking-wide active:scale-95 disabled:opacity-35 transition ${
+            normalSummonUsed
+              ? 'bg-amber-400/90 border-amber-300 text-zinc-950 shadow-lg shadow-amber-950/40'
+              : 'bg-zinc-950/80 border-zinc-700 text-slate-300 hover:border-zinc-500'
+          }`}
+        >
+          {normalSummonUsed && <CheckIcon className="w-3.5 h-3.5 shrink-0" />}
+          <span>Normal Summon</span>
+        </button>
       </div>
     </section>
   );
