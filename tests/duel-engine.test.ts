@@ -13,6 +13,7 @@ import {
   applyHeal,
   applyReset,
   computeRemainingSec,
+  endTurn,
   pauseTimer,
   resetPlayerCounter,
   resetTimer,
@@ -21,6 +22,7 @@ import {
   setPlayerName,
   startNewDuel,
   startTimer,
+  toggleNormalSummon,
   undoLastAction,
 } from '../src/duel/engine';
 import {
@@ -322,5 +324,29 @@ describe('duel-panel engine', () => {
     } finally {
       Object.defineProperty(globalThis, 'localStorage', { value: prev, configurable: true });
     }
+  });
+
+  it('normal summon: toggle por jugador y se reinicia al entrar a su turno', () => {
+    const base = defaultDuelSession();
+    expect(base.players[0].normalSummonUsed).toBeFalsy();
+
+    const marked = toggleNormalSummon(base, 0);
+    expect(marked.players[0].normalSummonUsed).toBe(true);
+    expect(marked.players[1].normalSummonUsed).toBeFalsy();
+    // Toggle de nuevo desmarca (corrección de toque accidental).
+    expect(toggleNormalSummon(marked, 0).players[0].normalSummonUsed).toBe(false);
+
+    // Al terminar el turno, el jugador que entra recupera su Normal Summon;
+    // el que sale conserva su marca hasta que vuelva a ser su turno.
+    const bothMarked = toggleNormalSummon(marked, 1);
+    const next = endTurn(bothMarked);
+    expect(next.turn.activePlayer).toBe(1);
+    expect(next.players[1].normalSummonUsed).toBe(false);
+    expect(next.players[0].normalSummonUsed).toBe(true);
+
+    // Duelo nuevo limpia ambas marcas.
+    const fresh = startNewDuel(bothMarked, 0);
+    expect(fresh.players[0].normalSummonUsed).toBe(false);
+    expect(fresh.players[1].normalSummonUsed).toBe(false);
   });
 });
