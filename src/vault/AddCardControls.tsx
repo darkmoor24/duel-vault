@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DuplicateCardError,
   addNewCardToDeck,
@@ -310,6 +311,12 @@ export function AddCardControls({
         </button>
       </div>
 
+      {/* Portal a body: en Colección este control vive en la barra superior,
+          cuyo backdrop-filter crea un bloque contenedor para descendientes
+          fixed; sin portal, el fondo del modal solo cubriría la barra y el
+          resto se vería transparente. */}
+      {createPortal(
+        <>
       {notice && (
         <div
           role="status"
@@ -374,6 +381,9 @@ export function AddCardControls({
           onClose={closeManual}
           onDeleted={async () => undefined}
         />
+      )}
+        </>,
+        document.body,
       )}
     </>
   );
