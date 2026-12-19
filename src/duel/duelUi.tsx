@@ -73,6 +73,30 @@ export interface DuelLayoutPrefs {
 
 export const DUEL_LAYOUT_KEY = 'duel-vault-layout-v1';
 
+/**
+ * ¿El dispositivo está girado 180° respecto a su orientación principal?
+ * (landscape-secondary = 270, portrait-secondary = 180). Pasa al poner el
+ * celular del otro lado de la mesa: sin compensar, J1 y J2 intercambian
+ * lado físico aunque nadie se movió de silla.
+ */
+export function isFlippedOrientationAngle(angle: number): boolean {
+  return angle === 180 || angle === 270;
+}
+
+/**
+ * Orden visual de los paneles. Base: landscape J1 izquierda / J2 derecha,
+ * portrait J2 arriba / J1 abajo. Con el dispositivo girado 180° se
+ * invierte el orden en pantalla para que cada jugador conserve su lado
+ * físico de la mesa.
+ */
+export function orderedPlayersFor(
+  isLandscapeLayout: boolean,
+  isFlippedOrientation: boolean,
+): readonly [0 | 1, 0 | 1] {
+  const base: readonly [0 | 1, 0 | 1] = isLandscapeLayout ? [0, 1] : [1, 0];
+  return isFlippedOrientation ? [base[1], base[0]] : base;
+}
+
 export const DEFAULT_DUEL_LAYOUT: DuelLayoutPrefs = {
   playerRotations: [0, 0],
   dockPosition: 'bottom',

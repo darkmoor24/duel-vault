@@ -30,7 +30,9 @@ import {
   DUEL_LAYOUT_KEY,
   computeDuelSummary,
   damageVfxShakes,
+  isFlippedOrientationAngle,
   loadDuelLayout,
+  orderedPlayersFor,
   rollFairCoin,
   rollFairDie,
   saveDuelLayout,
@@ -42,6 +44,20 @@ import {
 } from '../src/duel/duelStore';
 
 describe('duel-panel engine', () => {
+  it('orden de paneles: J1 conserva su lado físico al girar el celular 180°', () => {
+    // Orientación principal: landscape J1 izquierda, portrait J1 abajo.
+    expect(isFlippedOrientationAngle(0)).toBe(false);
+    expect(isFlippedOrientationAngle(90)).toBe(false);
+    expect(orderedPlayersFor(true, false)).toEqual([0, 1]);
+    expect(orderedPlayersFor(false, false)).toEqual([1, 0]);
+    // Celular del otro lado de la mesa (270 landscape / 180 portrait):
+    // el orden en pantalla se invierte y nadie cambia de lado físico.
+    expect(isFlippedOrientationAngle(270)).toBe(true);
+    expect(isFlippedOrientationAngle(180)).toBe(true);
+    expect(orderedPlayersFor(true, true)).toEqual([1, 0]);
+    expect(orderedPlayersFor(false, true)).toEqual([0, 1]);
+  });
+
   it('applies damage, heal, halve (Math.ceil), and reset with full undo support', () => {
     let s = defaultDuelSession();
 

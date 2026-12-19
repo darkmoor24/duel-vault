@@ -36,6 +36,8 @@ import {
   saveDuelLayout,
   saveRecentNickname,
   type DuelLayoutPrefs,
+  isFlippedOrientationAngle,
+  orderedPlayersFor,
 } from './duelUi';
 import {
   createInitialDuelStoreState,
@@ -106,6 +108,11 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   const [isShortViewport, setIsShortViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-height: 500px)').matches : false,
   );
+  const [isFlippedOrientation, setIsFlippedOrientation] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? isFlippedOrientationAngle(window.screen?.orientation?.angle ?? 0)
+      : false,
+  );
 
   const [playerTimers, setPlayerTimers] = useState<[DuelTimerState, DuelTimerState]>(() => [
     { ...session.timer, running: false, anchorMs: null, accumulatedMs: 0 },
@@ -151,13 +158,20 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     const onChange = () => {
       setIsLandscapeLayout(mqLayout.matches);
       setIsShortViewport(mqShort.matches);
+      setIsFlippedOrientation(
+        isFlippedOrientationAngle(window.screen?.orientation?.angle ?? 0),
+      );
     };
     onChange();
     mqLayout.addEventListener('change', onChange);
     mqShort.addEventListener('change', onChange);
+    window.screen?.orientation?.addEventListener?.('change', onChange);
+    window.addEventListener('orientationchange', onChange);
     return () => {
       mqLayout.removeEventListener('change', onChange);
       mqShort.removeEventListener('change', onChange);
+      window.screen?.orientation?.removeEventListener?.('change', onChange);
+      window.removeEventListener('orientationchange', onChange);
     };
   }, []);
 
@@ -619,7 +633,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
     }
   };
 
-  const orderedPlayers: readonly [0 | 1, 0 | 1] = isLandscapeLayout ? [0, 1] : [1, 0];
+  const orderedPlayers = orderedPlayersFor(isLandscapeLayout, isFlippedOrientation);
 
   const handleToggleNormalSummon = (idx: 0 | 1, e?: React.MouseEvent) => {
     e?.stopPropagation();
