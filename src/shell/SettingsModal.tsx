@@ -6,7 +6,11 @@ import {
   prepareBackupZip,
   type PreparedBackup,
 } from '../core/db';
-import { activateLicense, getStoredLicense } from '../core/licensing';
+import {
+  activateLicense,
+  deactivateLicense,
+  getStoredLicenseStatus,
+} from '../core/licensing';
 import type { LicenseState, MetaState } from '../core/types';
 import { CloseIcon } from './Icons';
 import {
@@ -114,8 +118,12 @@ export function SettingsModal({
   const [busy, setBusy] = useState(false);
 
   const [license, setLicense] = useState<LicenseState | null>(null);
+  // Licencia guardada que ya no valida contra la clave pública actual
+  // (rotación): se muestra para reemplazarla/desactivarla, no se borra sola.
+  const [licenseStale, setLicenseStale] = useState(false);
   const [licenseInput, setLicenseInput] = useState('');
   const [licenseMsg, setLicenseMsg] = useState('');
+  const [licenseMsgOk, setLicenseMsgOk] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [uiSizePx, setUiSizePx] = useState<number>(
     () => readUiScalePx() ?? UI_SCALE_DEFAULT_PX,
@@ -132,7 +140,10 @@ export function SettingsModal({
     void getAppState('meta').then((entry) => {
       if (entry?.key === 'meta') setMeta(entry.value);
     });
-    void getStoredLicense().then((lic) => setLicense(lic));
+    void getStoredLicenseStatus().then((status) => {
+      setLicense(status.state);
+      setLicenseStale(status.stale);
+    });
   }, [open]);
 
   if (!open) return null;
@@ -191,15 +202,30 @@ export function SettingsModal({
 
   const handleActivateLicense = async () => {
     setLicenseMsg('');
+    const replacing = license !== null || licenseStale;
     const res = await activateLicense(licenseInput);
     if (res.valid && res.state) {
       setLicense(res.state);
+      setLicenseStale(false);
       setLicenseInput('');
-      setLicenseMsg('Licencia activada correctamente.');
+      setLicenseMsgOk(true);
+      setLicenseMsg(replacing ? 'Licencia reemplazada correctamente.' : 'Licencia activada correctamente.');
       onLicenseChanged?.();
     } else {
+      // La licencia anterior (activa o stale) se conserva intacta.
+      setLicenseMsgOk(false);
       setLicenseMsg('Ingresa una llave válida.');
     }
+  };
+
+  const handleDeactivateLicense = async () => {
+    await deactivateLicense();
+    setLicense(null);
+    setLicenseStale(false);
+    setLicenseInput('');
+    setLicenseMsgOk(true);
+    setLicenseMsg('Licencia desactivada.');
+    onLicenseChanged?.();
   };
 
   return (
@@ -341,33 +367,51 @@ export function SettingsModal({
               {license ? 'Activa (Pro)' : 'Sin activar'}
             </span>
           </div>
-          {license ? (
+          {license && (
             <p className="text-xs text-slate-300">
               ID: {license.payload.id} · Activada el{' '}
               {new Date(license.activatedAt).toLocaleDateString()}
             </p>
-          ) : (
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={licenseInput}
-                onChange={(e) => setLicenseInput(e.target.value)}
-                placeholder="Ingresa tu llave de licencia..."
-                className="flex-1 text-xs rounded-lg px-2.5 py-2 bg-slate-950/80 border border-cyan-500/30 text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleActivateLicense}
-                className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
-              >
-                Activar
-              </button>
-            </div>
+          )}
+          {licenseStale && !license && (
+            <p className="text-xs text-amber-300 font-medium">
+              La licencia guardada ya no valida con la clave actual (pudo rotar).
+              Pega la llave nueva para reemplazarla, o desactívala.
+            </p>
+          )}
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={licenseInput}
+              onChange={(e) => setLicenseInput(e.target.value)}
+              placeholder={
+                license || licenseStale
+                  ? 'Pega otra llave para reemplazarla...'
+                  : 'Ingresa tu llave de licencia...'
+              }
+              className="flex-1 min-w-0 text-xs rounded-lg px-2.5 py-2 bg-slate-950/80 border border-cyan-500/30 text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleActivateLicense}
+              className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shrink-0"
+            >
+              {license || licenseStale ? 'Reemplazar' : 'Activar'}
+            </button>
+          </div>
+          {(license || licenseStale) && (
+            <button
+              type="button"
+              onClick={handleDeactivateLicense}
+              className="self-start text-xs text-rose-300 underline"
+            >
+              Desactivar licencia
+            </button>
           )}
           {licenseMsg && (
             <p
               className={`text-xs font-medium ${
-                license ? 'text-emerald-300' : 'text-rose-300'
+                licenseMsgOk ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
               {licenseMsg}

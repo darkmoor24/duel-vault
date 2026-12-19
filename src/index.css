@@ -33,17 +33,26 @@ button,
   touch-action: manipulation;
 }
 
+/*
+ * Safe-area sin pisar el padding de Tailwind: estas clases no van en una
+ * capa, así que ganan a las utilidades (p-4, pb-8...). Por eso cada una
+ * toma el máximo entre el inset del dispositivo y el padding base que la
+ * vista declara en la variable correspondiente, p. ej.
+ * `[--safe-pb:2rem] [--safe-pl:1rem] safe-pb safe-pl` conserva 2rem/1rem
+ * y solo crece si el inset es mayor. Sin variable, el base es 0 (barras
+ * y paneles que solo necesitan el inset).
+ */
 .safe-pt {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: max(var(--safe-pt, 0px), env(safe-area-inset-top, 0px));
 }
 .safe-pb {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: max(var(--safe-pb, 0px), env(safe-area-inset-bottom, 0px));
 }
 .safe-pl {
-  padding-left: env(safe-area-inset-left, 0px);
+  padding-left: max(var(--safe-pl, 0px), env(safe-area-inset-left, 0px));
 }
 .safe-pr {
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-right: max(var(--safe-pr, 0px), env(safe-area-inset-right, 0px));
 }
 
 .no-scrollbar {

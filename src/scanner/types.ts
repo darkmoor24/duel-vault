@@ -10,6 +10,11 @@ export interface ArtHashEntry {
    *  Opcional: los índices generados antes del catálogo unificado no
    *  tienen el campo y se comportan como null. */
   nameEs?: string | null;
+  /** Tipo de carta del índice (`type`/`card_type`, p. ej. "Fusion Monster"
+   *  o "Spell Card"), o null si el índice no lo trae (catálogo actual sin
+   *  el campo). Decide la zona por defecto con `defaultZoneForCardType`
+   *  de `src/core/types.ts`; sin tipo, la zona por defecto es MAIN. */
+  cardType?: string | null;
   /** Hash dHash de 64 bits del arte, mismo orden de bits que ml/build_art_hashes.py. */
   hash: bigint;
 }
@@ -20,6 +25,8 @@ export interface HashMatch {
   name: string;
   /** Nombre oficial en español (Yugipedia `es_name`), o null si no lo hay. */
   nameEs?: string | null;
+  /** Tipo de carta del índice, o null si no lo trae (ver ArtHashEntry). */
+  cardType?: string | null;
   /** Distancia de Hamming (0-64) entre el hash capturado y el de la galería. */
   hamming: number;
   /** 1 - hamming/64. */

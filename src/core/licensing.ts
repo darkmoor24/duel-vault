@@ -2,8 +2,10 @@ import { getAppState, setAppState } from './db';
 import type { LicensePayload, LicenseState } from './types';
 
 // Clave pública Ed25519 de desarrollo (SPKI base64).
-// Antes de vender, genera tu par de llaves propio con `node scripts/gen-license-keys.mjs`
-// y reemplaza esta constante con tu clave pública de producción.
+// Antes de vender, genera tu par de llaves propio y reemplaza esta constante
+// con tu clave pública de producción. Guía completa: docs/licencia-offline.md.
+// La llave privada NUNCA va en la app ni en el repo: solo firma en local
+// (scripts/sign-license.mjs). El formato DV1 no tiene expiración ni revocación.
 export const DEFAULT_LICENSE_PUBLIC_KEY_SPKI =
   'MCowBQYDK2VwAyEAtR+f7R6vN3K3vN0k8sZ3S6z4M3sP8vN7q0t5r8m8w3g=';
 
@@ -35,12 +37,17 @@ export interface LicenseVerifyResult {
 }
 
 function isLicensePayload(value: unknown): value is LicensePayload {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const payload = value as LicensePayload;
   return (
-    !!value &&
-    typeof value === 'object' &&
-    typeof (value as LicensePayload).id === 'string' &&
-    (value as LicensePayload).tier === 'pro' &&
-    typeof (value as LicensePayload).issuedAt === 'string'
+    typeof payload.id === 'string' &&
+    payload.id.trim().length > 0 &&
+    payload.tier === 'pro' &&
+    typeof payload.issuedAt === 'string' &&
+    !Number.isNaN(Date.parse(payload.issuedAt)) &&
+    (payload.label === undefined || typeof payload.label === 'string')
   );
 }
 
@@ -106,9 +113,66 @@ export async function verifyLicenseKey(
   }
 }
 
-export async function getStoredLicense(): Promise<LicenseState | null> {
+export interface StoredLicenseStatus {
+  /** Licencia guardada solo si su firma valida contra la pública actual. */
+  state: LicenseState | null;
+  /**
+   * Hay una licencia guardada pero ya no valida (p. ej. rotación de la clave
+   * pública, o dato corrupto). No se borra sola: la UI ofrece reemplazarla o
+   * desactivarla, y el token viejo queda hasta que el usuario decida.
+   */
+  stale: boolean;
+  error?: string;
+}
+
+export async function getStoredLicenseStatus(
+  publicKeySpkiBase64: string = DEFAULT_LICENSE_PUBLIC_KEY_SPKI,
+): Promise<StoredLicenseStatus> {
   const entry = await getAppState('license');
-  return entry?.key === 'license' ? entry.value : null;
+  const stored: unknown = entry?.key === 'license' ? entry.value : null;
+  // Sin licencia o desactivada (tumba null de deactivateLicense).
+  if (!stored || typeof stored !== 'object') {
+    return { state: null, stale: false };
+  }
+  const token = (stored as Partial<LicenseState>).token;
+  if (typeof token !== 'string' || token.trim() === '') {
+    return { state: null, stale: true, error: 'Licencia guardada corrupta.' };
+  }
+  // Re-verificar siempre contra la pública ACTUAL: si el par rotó, la licencia
+  // vieja deja de contar como activa aunque siga guardada en IndexedDB.
+  const result = await verifyLicenseKey(token, publicKeySpkiBase64);
+  if (!result.valid || !result.payload) {
+    return { state: null, stale: true, error: result.error };
+  }
+  const activatedAt = (stored as Partial<LicenseState>).activatedAt;
+  return {
+    state: {
+      token: token.trim(),
+      payload: result.payload,
+      activatedAt:
+        typeof activatedAt === 'number' && Number.isFinite(activatedAt) ? activatedAt : Date.now(),
+    },
+    stale: false,
+  };
+}
+
+export async function getStoredLicense(
+  publicKeySpkiBase64: string = DEFAULT_LICENSE_PUBLIC_KEY_SPKI,
+): Promise<LicenseState | null> {
+  return (await getStoredLicenseStatus(publicKeySpkiBase64)).state;
+}
+
+/**
+ * Desactiva la licencia guardada. No hay deleteAppState en core/db, así que se
+ * guarda una tumba null: getStoredLicenseStatus la trata como "sin licencia"
+ * (no como stale) y activateLicense la sobrescribe al activar otra.
+ */
+export async function deactivateLicense(): Promise<void> {
+  await setAppState({
+    key: 'license',
+    value: null as unknown as LicenseState,
+    updatedAt: Date.now(),
+  });
 }
 
 export async function activateLicense(

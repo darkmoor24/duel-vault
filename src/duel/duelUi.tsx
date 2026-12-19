@@ -24,11 +24,51 @@ export function getDuelBackgroundClass(id: DuelBackgroundId): string {
   return DUEL_BACKGROUNDS.find((bg) => bg.id === id)?.className ?? DUEL_BACKGROUNDS[0]!.className;
 }
 
+/**
+ * Variantes de VFX de cambio de LP elegibles en la galería del panel.
+ * Son subconjuntos de las capas que ya dibuja CombatVfxOverlay (rayo,
+ * onda, fragmentos, anillos, haces, cruces), no efectos nuevos.
+ * 'off' deja solo el número flotante. Reducir a la mitad sigue la
+ * variante de daño (corazón en storm/impact).
+ */
+export type DamageVfxId = 'storm' | 'impact' | 'flash' | 'off';
+export type HealVfxId = 'aura' | 'rings' | 'crosses' | 'off';
+
+export const DAMAGE_VFX_OPTIONS: ReadonlyArray<{
+  id: DamageVfxId;
+  label: string;
+  description: string;
+}> = [
+  { id: 'storm', label: 'Relámpago', description: 'Rayo, onda, fragmentos y grietas' },
+  { id: 'impact', label: 'Impacto', description: 'Onda, fragmentos y grietas' },
+  { id: 'flash', label: 'Destello', description: 'Solo el destello de impacto' },
+  { id: 'off', label: 'Sin efecto', description: 'Solo el número de daño' },
+];
+
+/** Solo Relámpago e Impacto sacuden el panel; Destello y Sin efecto no. */
+export function damageVfxShakes(id: DamageVfxId): boolean {
+  return id === 'storm' || id === 'impact';
+}
+
+export const HEAL_VFX_OPTIONS: ReadonlyArray<{
+  id: HealVfxId;
+  label: string;
+  description: string;
+}> = [
+  { id: 'aura', label: 'Aura', description: 'Anillos, haces y cruces' },
+  { id: 'rings', label: 'Anillos', description: 'Solo los anillos de aura' },
+  { id: 'crosses', label: 'Cruces', description: 'Haces de luz y cruces' },
+  { id: 'off', label: 'Sin efecto', description: 'Solo el número de salud' },
+];
+
+/** Preferencias visuales del panel (localStorage): mesa, fondo y VFX de LP. */
 export interface DuelLayoutPrefs {
   playerRotations: [QuarterTurn, QuarterTurn];
   dockPosition: 'top' | 'bottom';
   dockIconRotation: QuarterTurn;
   background: DuelBackgroundId;
+  damageVfx: DamageVfxId;
+  healVfx: HealVfxId;
 }
 
 export const DUEL_LAYOUT_KEY = 'duel-vault-layout-v1';
@@ -38,6 +78,8 @@ export const DEFAULT_DUEL_LAYOUT: DuelLayoutPrefs = {
   dockPosition: 'bottom',
   dockIconRotation: 0,
   background: 'hex',
+  damageVfx: 'storm',
+  healVfx: 'aura',
 };
 
 function toQuarterTurn(val: unknown): QuarterTurn {
@@ -48,17 +90,42 @@ function toBackgroundId(val: unknown): DuelBackgroundId {
   return val === 'grid' || val === 'carbon' ? val : 'hex';
 }
 
+function toDamageVfxId(val: unknown): DamageVfxId {
+  return val === 'impact' || val === 'flash' || val === 'off' ? val : 'storm';
+}
+
+function toHealVfxId(val: unknown): HealVfxId {
+  return val === 'rings' || val === 'crosses' || val === 'off' ? val : 'aura';
+}
+
 export function loadDuelLayout(): DuelLayoutPrefs {
   try {
     const raw = globalThis.localStorage?.getItem(DUEL_LAYOUT_KEY);
     if (!raw) return DEFAULT_DUEL_LAYOUT;
-    const parsed = JSON.parse(raw) as { p?: unknown[]; pos?: unknown; ir?: unknown; bg?: unknown };
+    const parsed = JSON.parse(raw) as {
+      p?: unknown[];
+      pos?: unknown;
+      ir?: unknown;
+      bg?: unknown;
+      dvfx?: unknown;
+      hvfx?: unknown;
+    };
     const p0 = Array.isArray(parsed.p) ? toQuarterTurn(parsed.p[0]) : 0;
     const p1 = Array.isArray(parsed.p) ? toQuarterTurn(parsed.p[1]) : 0;
     const pos = parsed.pos === 'top' ? 'top' : 'bottom';
     const ir = toQuarterTurn(parsed.ir);
     const background = toBackgroundId(parsed.bg);
-    return { playerRotations: [p0, p1], dockPosition: pos, dockIconRotation: ir, background };
+    // Prefs guardadas antes de la galería no traen dvfx/hvfx: caen al completo.
+    const damageVfx = toDamageVfxId(parsed.dvfx);
+    const healVfx = toHealVfxId(parsed.hvfx);
+    return {
+      playerRotations: [p0, p1],
+      dockPosition: pos,
+      dockIconRotation: ir,
+      background,
+      damageVfx,
+      healVfx,
+    };
   } catch {
     return DEFAULT_DUEL_LAYOUT;
   }
@@ -73,6 +140,8 @@ export function saveDuelLayout(layout: DuelLayoutPrefs): void {
         pos: layout.dockPosition,
         ir: layout.dockIconRotation,
         bg: layout.background,
+        dvfx: layout.damageVfx,
+        hvfx: layout.healVfx,
       }),
     );
   } catch {

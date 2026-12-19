@@ -1,10 +1,19 @@
 import type React from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckIcon, ResetIcon, TimerIcon, ToolsSlidersIcon } from '../shell/Icons';
 import { DAMAGE_PRESETS, HEAL_PRESETS, type DuelAudioEngine } from './audio';
-import { pauseTimer, resetTimer, startTimer } from './engine';
+import { clampDamageDelayMs, pauseTimer, resetTimer, startTimer } from './engine';
 import type { DuelAudioSettings, DuelSessionState } from '../core/types';
-import { DUEL_BACKGROUNDS, formatTimerClock, type DuelBackgroundId } from './duelUi';
+import {
+  DAMAGE_VFX_OPTIONS,
+  DUEL_BACKGROUNDS,
+  HEAL_VFX_OPTIONS,
+  formatTimerClock,
+  type DamageVfxId,
+  type DuelBackgroundId,
+  type HealVfxId,
+} from './duelUi';
+import { CombatVfxOverlay } from './CombatVfxOverlay';
 import { ModalBackdrop, ModalHeader } from './duelPrimitives';
 
 /** Next quarter turn clockwise (0 → 90 → 180 → 270 → 0). */
@@ -64,6 +73,49 @@ function TestSoundButton({
   );
 }
 
+/** Tarjeta de la galería de VFX: vista previa real del efecto + nombre. */
+function VfxOptionCard({
+  label,
+  description,
+  selected,
+  onSelect,
+  children,
+}: {
+  label: string;
+  description: string;
+  selected: boolean;
+  onSelect: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={`min-h-[44px] rounded-xl border p-1.5 flex flex-col gap-1.5 text-left active:scale-[0.98] transition ${
+        selected
+          ? 'border-amber-400/80 ring-1 ring-amber-400/50 bg-amber-500/10'
+          : 'border-zinc-800 hover:border-zinc-600'
+      }`}
+    >
+      <span className="relative block h-16 w-full overflow-hidden rounded-lg bg-zinc-950 border border-zinc-800">
+        {children}
+      </span>
+      <span className="flex items-center justify-between gap-1 px-0.5">
+        <span className={`text-[11px] font-bold ${selected ? 'text-amber-200' : 'text-slate-200'}`}>
+          {label}
+        </span>
+        {selected && (
+          <span className="text-[10px] font-black uppercase tracking-wide text-amber-300">
+            Activo
+          </span>
+        )}
+      </span>
+      <span className="px-0.5 pb-0.5 text-[11px] leading-tight text-slate-400">{description}</span>
+    </button>
+  );
+}
+
 export interface DuelToolsDrawerProps {
   onClose: () => void;
   session: DuelSessionState;
@@ -78,6 +130,10 @@ export interface DuelToolsDrawerProps {
   onChangeDockIconRotation: (deg: 0 | 90 | 180 | 270) => void;
   background: DuelBackgroundId;
   onChangeBackground: (bg: DuelBackgroundId) => void;
+  damageVfx: DamageVfxId;
+  onChangeDamageVfx: (vfx: DamageVfxId) => void;
+  healVfx: HealVfxId;
+  onChangeHealVfx: (vfx: HealVfxId) => void;
   audio: DuelAudioSettings;
   commitAudio: (next: DuelAudioSettings) => void;
   customAudioName: string | null;
@@ -103,6 +159,10 @@ export function DuelToolsDrawer({
   onChangeDockIconRotation,
   background,
   onChangeBackground,
+  damageVfx,
+  onChangeDamageVfx,
+  healVfx,
+  onChangeHealVfx,
   audio,
   commitAudio,
   customAudioName,
@@ -114,6 +174,19 @@ export function DuelToolsDrawer({
   onResetAllOptions,
 }: DuelToolsDrawerProps) {
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  // Las vistas previas de la galería se repiten en bucle mientras el drawer
+  // está abierto (el efecto dura ~1.3 s); con movimiento reducido, una vez.
+  // El drawer solo se monta abierto, así que al cerrarse el intervalo muere
+  // con el componente; con la pestaña oculta tampoco corre.
+  const [vfxPreviewKey, setVfxPreviewKey] = useState(1);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      setVfxPreviewKey((k) => k + 1);
+    }, 1700);
+    return () => window.clearInterval(id);
+  }, []);
   return (
     <ModalBackdrop onClose={onClose} align="sheet">
       <div className="cyber-drawer w-full max-w-md sm:landscape:max-w-2xl md:max-w-2xl max-h-[85dvh] overflow-y-auto cyber-scrollbar border border-zinc-700 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
@@ -365,40 +438,46 @@ export function DuelToolsDrawer({
             </div>
           </div>
 
+          {/* El retraso solo sincroniza el impacto con el audio propio: sin
+              archivo cargado o sin ese modo seleccionado no aplica, así que
+              ni se muestra (un damageMode custom viejo sin audio no basta). */}
+          {customAudioName && audio.damageMode === 'custom' && (
           <div className="flex flex-col gap-2 pt-1 border-t border-zinc-800">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-slate-300">Retraso visual (audio custom)</span>
+              <span className="text-xs text-slate-300">Retraso visual (audio propio)</span>
               <button
                 type="button"
                 onClick={() =>
                   commitAudio({
                     ...audio,
-                    damageDelayMs: audio.damageDelayMs > 0 ? 0 : 800,
+                    damageDelayMs: clampDamageDelayMs(audio.damageDelayMs) > 0 ? 0 : 800,
                   })
                 }
                 className={`min-h-[36px] px-3 py-1 rounded-full text-[11px] font-bold border shrink-0 transition ${
-                  audio.damageDelayMs > 0
+                  clampDamageDelayMs(audio.damageDelayMs) > 0
                     ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
                     : 'bg-zinc-900 border-zinc-700 text-slate-400'
                 }`}
               >
-                {audio.damageDelayMs > 0 ? `${audio.damageDelayMs} ms` : 'Desactivado'}
+                {clampDamageDelayMs(audio.damageDelayMs) > 0 ? `${clampDamageDelayMs(audio.damageDelayMs)} ms` : 'Desactivado'}
               </button>
             </div>
-            {audio.damageDelayMs > 0 && (
+            {clampDamageDelayMs(audio.damageDelayMs) > 0 && (
               <input
                 type="range"
                 min={100}
                 max={3000}
                 step={100}
-                value={audio.damageDelayMs}
+                value={clampDamageDelayMs(audio.damageDelayMs)}
+                aria-label="Retraso visual del impacto en milisegundos"
                 onChange={(e) =>
-                  commitAudio({ ...audio, damageDelayMs: Number(e.target.value) })
+                  commitAudio({ ...audio, damageDelayMs: clampDamageDelayMs(Number(e.target.value)) })
                 }
                 className="accent-amber-400 w-full h-7"
               />
             )}
           </div>
+          )}
 
           <div className="flex flex-col gap-2 pt-1 border-t border-cyan-400/10">
             <div className="flex items-center justify-between gap-2">
@@ -468,10 +547,73 @@ export function DuelToolsDrawer({
           </div>
         </div>
 
+        {/* Galería de efectos de daño/salud: la vista previa es el efecto real
+            en miniatura; tocar una tarjeta lo deja activo al instante. */}
+        <section className="cyber-card rounded-xl p-4 flex flex-col gap-3">
+          <div className="flex flex-col gap-0.5">
+            <h3 className="text-sm font-bold text-slate-100">Efectos de Daño y Salud</h3>
+            <p className="text-[11px] text-slate-400">
+              Elige cómo se ve el cambio de LP en el panel. Se aplica de inmediato y queda guardado.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-rose-300">Daño</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {DAMAGE_VFX_OPTIONS.map((opt) => (
+                <VfxOptionCard
+                  key={opt.id}
+                  label={opt.label}
+                  description={opt.description}
+                  selected={damageVfx === opt.id}
+                  onSelect={() => {
+                    onChangeDamageVfx(opt.id);
+                    setVfxPreviewKey((k) => k + 1);
+                  }}
+                >
+                  <CombatVfxOverlay
+                    idx={0}
+                    compact
+                    idSuffix={`preview-damage-${opt.id}`}
+                    damageVfx={opt.id}
+                    activeVfx={{ key: vfxPreviewKey, type: 'damage', amount: 1200 }}
+                  />
+                </VfxOptionCard>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-300">Salud</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {HEAL_VFX_OPTIONS.map((opt) => (
+                <VfxOptionCard
+                  key={opt.id}
+                  label={opt.label}
+                  description={opt.description}
+                  selected={healVfx === opt.id}
+                  onSelect={() => {
+                    onChangeHealVfx(opt.id);
+                    setVfxPreviewKey((k) => k + 1);
+                  }}
+                >
+                  <CombatVfxOverlay
+                    idx={1}
+                    compact
+                    idSuffix={`preview-heal-${opt.id}`}
+                    healVfx={opt.id}
+                    activeVfx={{ key: vfxPreviewKey, type: 'heal', amount: 800 }}
+                  />
+                </VfxOptionCard>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {confirmResetAll ? (
           <div className="flex flex-col gap-2.5 pt-3 border-t border-zinc-800">
             <p className="text-xs text-rose-200 font-semibold">
-              ¿Restablecer orientación de mesa, temporizador y ajustes de audio a valores por defecto?
+              ¿Restablecer orientación de mesa, temporizador, efectos y ajustes de audio a valores por defecto?
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button

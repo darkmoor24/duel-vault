@@ -42,9 +42,24 @@ export async function getFuzzyCardIndex(): Promise<FuzzyCardIndexEntry[]> {
   return next;
 }
 
-export async function searchCardsFuzzy(query: string, limit = 5): Promise<FuzzySearchMatch[]> {
+/** Coincidencia fuzzy con el `defaultZone` almacenado de la carta: el
+ *  escáner lo usa en la precedencia de zona destino (manual > pestaña
+ *  SIDE > tipo detectado > defaultZone almacenado > pestaña). */
+export type CardSearchMatch = FuzzySearchMatch & { defaultZone: DefaultCardZone };
+
+export async function searchCardsFuzzy(query: string, limit = 5): Promise<CardSearchMatch[]> {
   const index = await getFuzzyCardIndex();
-  return fuzzySearchCards(query, index, limit);
+  const hits = fuzzySearchCards(query, index, limit);
+  if (hits.length === 0) return [];
+  // El índice fuzzy cacheado no guarda defaultZone; se lee de las cartas
+  // casadas (pocas) sin tocar el tipo compartido FuzzySearchMatch.
+  const db = await getDb();
+  const zones = new Map<string, DefaultCardZone>();
+  for (const hit of hits) {
+    const card = await db.get('cards', hit.id);
+    zones.set(hit.id, card?.defaultZone ?? 'MAIN');
+  }
+  return hits.map((hit) => ({ ...hit, defaultZone: zones.get(hit.id) ?? 'MAIN' }));
 }
 
 export interface UpsertCardInput {
@@ -61,7 +76,6 @@ export interface UpsertCardInput {
 export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
   const trimmedName = input.name.trim();
   const normalizedName = assertNonEmptyNormalized(trimmedName, 'Nombre de carta');
-  const { aliases, normalizedAliases } = normalizeAliases(input.aliases ?? [], normalizedName);
   const addCopies = input.addPhysicalCopies ?? 0;
   assertIntegerAtLeast(addCopies, 0, 'La cantidad de copias físicas debe ser un entero mayor o igual a 0.');
   if (input.mediaBlob && input.mediaBlob.type !== 'image/jpeg') {
@@ -85,6 +99,16 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
     await assertDeckExists(tx.objectStore('decks'), targetDeckId, 'El mazo destino seleccionado no existe.');
   }
 
+  const existing = await cardsStore.get(cardId);
+  // Preservación: si el input OMITE aliases/notes (undefined), se
+  // conservan los almacenados. Solo un valor presente reemplaza (un
+  // aliases: [] o notes: '' explícitos sí limpian). Así, actualizar solo
+  // la foto de una carta existente no borra sus alias ni sus notas.
+  const { aliases, normalizedAliases } = normalizeAliases(
+    input.aliases ?? existing?.aliases ?? [],
+    normalizedName,
+  );
+
   const assertTermFree = async (
     index: { get(term: string): Promise<CardRecord | undefined> },
     term: string,
@@ -100,7 +124,6 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
     await assertTermFree(aliasIdx, term);
   }
 
-  const existing = await cardsStore.get(cardId);
   const record: CardRecord = {
     id: cardId,
     name: trimmedName,
@@ -108,7 +131,7 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
     aliases,
     normalizedAliases,
     defaultZone: input.defaultZone ?? existing?.defaultZone ?? 'MAIN',
-    notes: input.notes?.trim() || undefined,
+    notes: input.notes === undefined ? existing?.notes : input.notes.trim() || undefined,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -198,7 +221,7 @@ export async function listCardsWithLocations(): Promise<CardWithLocationSummary[
       const locations = Array.from(locMap.entries())
         .map(([deckId, count]) => ({
           deckId,
-          label: deckId === BINDER_LOCATION ? 'Carpeta' : (deckNames.get(deckId) ?? 'Otro mazo'),
+          label: deckId === BINDER_LOCATION ? 'Colección' : (deckNames.get(deckId) ?? 'Otro mazo'),
           count,
         }))
         .sort((a, b) => {

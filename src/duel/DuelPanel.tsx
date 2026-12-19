@@ -12,6 +12,8 @@ import {
   pauseTimer,
   persistDuelAudioFaultTolerant,
   persistDuelSessionFaultTolerant,
+  clampDamageDelayMs,
+  sanitizeDuelAudioSettings,
   resetTimer,
   sanitizeAmountInput,
   setPhase,
@@ -27,6 +29,7 @@ import { MenuIcon } from '../shell/Icons';
 import {
   DEFAULT_DUEL_LAYOUT,
   computeDuelSummary,
+  damageVfxShakes,
   getDuelBackgroundClass,
   rollFairCoin,
   rollFairDie,
@@ -172,8 +175,9 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
   }, []);
 
   const commitAudio = useCallback((next: DuelAudioSettings) => {
-    dispatch({ type: 'AUDIO_SET', audio: next });
-    persistDuelAudioFaultTolerant(next);
+    const clean = sanitizeDuelAudioSettings(next);
+    dispatch({ type: 'AUDIO_SET', audio: clean });
+    persistDuelAudioFaultTolerant(clean);
   }, []);
 
   const updateLayout = useCallback((next: DuelLayoutPrefs) => {
@@ -265,7 +269,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       const key = Date.now() + idx;
       dispatch({ type: 'VFX_SET', player: idx, vfx: { key, type, amount } });
 
-      if (type === 'damage' || type === 'halve') {
+      if ((type === 'damage' || type === 'halve') && damageVfxShakes(layout.damageVfx)) {
         dispatch({ type: 'SHAKING_SET', player: idx, shaking: true });
         shakeTimersRef.current[idx] = window.setTimeout(() => {
           dispatch({ type: 'SHAKING_SET', player: idx, shaking: false });
@@ -275,7 +279,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         dispatch({ type: 'VFX_CLEAR_IF_KEY', player: idx, key });
       }, 1300);
     },
-    [],
+    [layout.damageVfx],
   );
 
   // Per-player global timer sync
@@ -395,9 +399,12 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       return;
     }
 
-    audioEngineRef.current?.playDamage(audio);
+    const played = audioEngineRef.current?.playDamage(audio);
     const vfxKind: 'damage' | 'halve' = kind === 'halve' ? 'halve' : 'damage';
-    const visualDelay = audio.damageMode === 'custom' ? Math.max(0, audio.damageDelayMs) : 0;
+    // El retraso solo sincroniza con el audio propio que REALMENTE sonó:
+    // si el preload no cargó (fallback synth), está en synth o en mute,
+    // usedCustom es false y el impacto va inmediato.
+    const visualDelay = played?.usedCustom ? clampDamageDelayMs(audio.damageDelayMs) : 0;
     const runImpact = () => {
       animateLp(idx, targetLp, 520);
       triggerCombatVfx(idx, vfxKind, delta);
@@ -627,6 +634,8 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
       isShortViewport={isShortViewport}
       contentRotation={layout.playerRotations[idx]}
       activeVfx={vfx[idx]}
+      damageVfx={layout.damageVfx}
+      healVfx={layout.healVfx}
       spark={counterSpark[idx]}
       shaking={shaking[idx]}
       onOpenLp={() => {
@@ -896,6 +905,10 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           }
           background={layout.background}
           onChangeBackground={(background) => updateLayout({ ...layout, background })}
+          damageVfx={layout.damageVfx}
+          onChangeDamageVfx={(damageVfx) => updateLayout({ ...layout, damageVfx })}
+          healVfx={layout.healVfx}
+          onChangeHealVfx={(healVfx) => updateLayout({ ...layout, healVfx })}
           audio={audio}
           commitAudio={commitAudio}
           customAudioName={customAudioName}

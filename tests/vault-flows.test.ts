@@ -1,12 +1,16 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  DuplicateCardError,
+  addNewCardToDeck,
   addPhysicalCopies,
   createDeck,
   deleteCustomAudioAsset,
+  getAppState,
   getCardMediaBlob,
   getCardPhysicalSummary,
   getCustomAudioAsset,
+  getDb,
   getDeckDetails,
   listCardsWithLocations,
   listDecksWithSummaries,
@@ -14,6 +18,7 @@ import {
   removePhysicalCopiesFromBinder,
   resetDbConnectionForTests,
   saveCustomAudioAsset,
+  searchCardsFuzzy,
   setDeckSlot,
   upsertCard,
 } from '../src/core/db';
@@ -87,5 +92,151 @@ describe('vault query, movement, and audio helpers', () => {
 
     await deleteCustomAudioAsset();
     expect(await getCustomAudioAsset()).toBeNull();
+  });
+});
+
+describe('addNewCardToDeck (ítems 12/13: carta nueva a un mazo, atómico)', () => {
+  beforeEach(clearDb);
+  afterEach(resetDbConnectionForTests);
+
+  it('éxito: crea carta, media, slot y copias físicas en el mazo en una sola operación', async () => {
+    const deck = await createDeck('Branded');
+    // Calienta la caché fuzzy: tras crear, debe quedar invalidada.
+    expect(await searchCardsFuzzy('lubellion')).toEqual([]);
+    const metaBefore = (await getAppState('meta'))?.value.changesSinceBackup ?? 0;
+    const jpg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+
+    const card = await addNewCardToDeck({
+      deckId: deck.id,
+      zone: 'EXTRA',
+      quantity: 2,
+      name: 'Lubellion the Searing Dragon',
+      aliases: ['Lubellion, el Dragón Abrasador'],
+      defaultZone: 'EXTRA',
+      mediaBlob: jpg,
+    });
+
+    expect(card.name).toBe('Lubellion the Searing Dragon');
+    expect(card.aliases).toEqual(['Lubellion, el Dragón Abrasador']);
+    expect(card.defaultZone).toBe('EXTRA');
+
+    const details = await getDeckDetails(deck.id);
+    expect(details.slots).toEqual([
+      { deckId: deck.id, cardId: card.id, zone: 'EXTRA', quantity: 2 },
+    ]);
+    // physicalCopies por defecto = quantity, ubicadas en el mazo.
+    expect(details.statusByCardId[card.id]?.present).toBe(2);
+    expect(details.statusByCardId[card.id]?.notOwned).toBe(0);
+
+    expect((await getCardMediaBlob(card.id))?.type).toBe('image/jpeg');
+    const hits = await searchCardsFuzzy('dragon abrasador');
+    expect(hits[0]?.id).toBe(card.id);
+    const metaAfter = (await getAppState('meta'))?.value.changesSinceBackup ?? 0;
+    expect(metaAfter).toBe(metaBefore + 1);
+  });
+
+  it('límite excedido: no crea carta, copias ni slot', async () => {
+    const deck = await createDeck('Reglas', { enforceLimits: true, maxCopiesPerCard: 3 });
+    // quantity 4 > maxCopiesPerCard 3 (cross-zone de carta nueva = quantity).
+    await expect(
+      addNewCardToDeck({ deckId: deck.id, zone: 'MAIN', quantity: 4, name: 'Carta Prohibida' }),
+    ).rejects.toThrow(/excede el máximo de 3 copias/);
+
+    const db = await getDb();
+    expect(await db.getAll('cards')).toEqual([]);
+    expect(await db.getAll('physical_copies')).toEqual([]);
+    expect(await db.getAll('deck_slots')).toEqual([]);
+
+    // Total de zona: Extra lleno a 15, una carta nueva más no entra ni se crea.
+    const wide = await createDeck('Extra Lleno', { enforceLimits: true, maxCopiesPerCard: 99 });
+    await addNewCardToDeck({ deckId: wide.id, zone: 'EXTRA', quantity: 15, name: 'Relleno Extra' });
+    await expect(
+      addNewCardToDeck({ deckId: wide.id, zone: 'EXTRA', quantity: 1, name: 'Extra Dieciseis' }),
+    ).rejects.toThrow(/Extra Deck no puede exceder 15/);
+    expect((await db.getAll('cards')).map((c) => c.name)).toEqual(['Relleno Extra']);
+    expect(await db.getAll('deck_slots')).toHaveLength(1);
+    expect(await db.getAll('physical_copies')).toHaveLength(15);
+  });
+
+  it('duplicado por nombre o alias: DuplicateCardError sin crear copias, slot ni media', async () => {
+    const deck = await createDeck('Branded');
+    const existing = await upsertCard({
+      name: 'Fallen of Albaz',
+      aliases: ['Caído de Albaz'],
+      addPhysicalCopies: 1,
+    });
+    const jpg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+
+    await expect(
+      addNewCardToDeck({
+        deckId: deck.id,
+        zone: 'MAIN',
+        quantity: 3,
+        name: 'Caído de Albaz',
+        mediaBlob: jpg,
+      }),
+    ).rejects.toBeInstanceOf(DuplicateCardError);
+    await expect(
+      addNewCardToDeck({
+        deckId: deck.id,
+        zone: 'MAIN',
+        quantity: 1,
+        name: 'Otra Carta',
+        aliases: ['Fallen of Albaz'],
+      }),
+    ).rejects.toBeInstanceOf(DuplicateCardError);
+
+    const db = await getDb();
+    expect((await db.getAll('cards')).map((c) => c.id)).toEqual([existing.id]);
+    expect(await db.getAll('deck_slots')).toEqual([]);
+    expect(await db.getAll('card_media')).toEqual([]);
+    const copies = await db.getAll('physical_copies');
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.locationDeckId).toBe(BINDER_LOCATION);
+  });
+
+  it('physicalCopies 0: deja el slot sin copias físicas', async () => {
+    const deck = await createDeck('Sin Físicas');
+    const card = await addNewCardToDeck({
+      deckId: deck.id,
+      zone: 'MAIN',
+      quantity: 3,
+      name: 'Carta Virtual',
+      physicalCopies: 0,
+    });
+
+    expect(card.defaultZone).toBe('MAIN');
+    const details = await getDeckDetails(deck.id);
+    expect(details.slots).toEqual([
+      { deckId: deck.id, cardId: card.id, zone: 'MAIN', quantity: 3 },
+    ]);
+    expect(details.statusByCardId[card.id]?.present).toBe(0);
+    expect(details.statusByCardId[card.id]?.notOwned).toBe(3);
+    const db = await getDb();
+    expect(await db.getAll('physical_copies')).toEqual([]);
+  });
+
+  it('entradas inválidas (mazo inexistente, media no jpeg, físicas > quantity, nombre vacío): cero registros', async () => {
+    const deck = await createDeck('Validaciones');
+    const png = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+
+    await expect(
+      addNewCardToDeck({ deckId: 'no-existe', zone: 'MAIN', quantity: 1, name: 'Carta X' }),
+    ).rejects.toThrow(/mazo no existe/i);
+    await expect(
+      addNewCardToDeck({ deckId: deck.id, zone: 'MAIN', quantity: 1, name: 'Carta X', mediaBlob: png }),
+    ).rejects.toThrow(/image\/jpeg/);
+    await expect(
+      addNewCardToDeck({ deckId: deck.id, zone: 'MAIN', quantity: 2, name: 'Carta X', physicalCopies: 3 }),
+    ).rejects.toThrow();
+    await expect(
+      addNewCardToDeck({ deckId: deck.id, zone: 'MAIN', quantity: 1, name: '---!!!' }),
+    ).rejects.toThrow();
+
+    const db = await getDb();
+    expect(await db.getAll('cards')).toEqual([]);
+    expect(await db.getAll('physical_copies')).toEqual([]);
+    expect(await db.getAll('deck_slots')).toEqual([]);
+    expect(await db.getAll('card_media')).toEqual([]);
   });
 });

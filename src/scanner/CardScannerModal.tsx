@@ -1,7 +1,8 @@
 import type React from 'react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { CameraIcon, CloseIcon } from '../shell/Icons';
 import {
+  addNewCardToDeck,
   addPhysicalCopies,
   DuplicateCardError,
   getCardPhysicalSummary,
@@ -9,14 +10,15 @@ import {
   setDeckSlot,
   upsertCard,
   type CardPhysicalSummary,
+  type CardSearchMatch,
 } from '../core/db';
 import {
   BINDER_LOCATION,
+  defaultZoneForCardType,
   type CardZone,
   type CopyAction,
-  type DefaultCardZone,
-  type FuzzySearchMatch,
 } from '../core/types';
+import { CopyQuantitySelector, ZoneSelector } from '../vault/vaultShared';
 import { normalizeText } from '../core/normalize';
 import { canvasToJpegBlob } from '../shell/imageUtils';
 import {
@@ -49,7 +51,7 @@ import {
   type SetCodeEntry,
   type SetCodeRow,
 } from './pipeline';
-import type { HashMatch, RgbImage } from './types';
+import type { ArtHashEntry, HashMatch, RgbImage } from './types';
 import { displayCardName } from './types';
 import { TitleOcrClient } from './titleOcrClient';
 
@@ -57,8 +59,68 @@ export interface ScannerDeckContext {
   deckId: string;
   deckName: string;
   zone: CardZone;
-  enforceLimits: boolean;
-  maxCopiesPerCard: number;
+  // Opcionales (ítem 13): el control único de agregar pasa solo
+  // deckId/deckName/zone; el editor de mazos puede seguir pasándolos.
+  enforceLimits?: boolean;
+  maxCopiesPerCard?: number;
+}
+
+export interface CodeSuggestion {
+  key: string;
+  code: string;
+  cardId: number;
+  name: string;
+  nameEs?: string | null;
+  cardType?: string | null;
+}
+
+/** Sugerencias en vivo para el campo de código: passcode (prefijo del
+ *  card_id en la galería, sin duplicar cartas con varias imágenes) + set
+ *  codes (prefijo/contiene). La consulta de set code se normaliza con
+ *  `normalizeSetCode` ANTES de buscar: el código impreso en español
+ *  (SR14-SP042, LAVD-ENS10) casa con el de la API (SR14-EN042) porque
+ *  ambos quedan sin idioma. El passcode numérico no se toca. Máximo 8.
+ *  Exportada y pura para poder probarla sin montar el modal. */
+export function computeCodeSuggestions(
+  rawQuery: string,
+  rows: SetCodeEntry[] | null,
+  galleryEntries: readonly ArtHashEntry[] = [],
+): CodeSuggestion[] {
+  const q = normalizeCodeQuery(rawQuery);
+  const out: CodeSuggestion[] = [];
+  const seenCardIds = new Set<number>();
+  const byCardId = new Map<number, ArtHashEntry>();
+  for (const e of galleryEntries) {
+    if (!byCardId.has(e.cardId)) byCardId.set(e.cardId, e);
+  }
+  if (/^\d+$/.test(q) && q.length >= 3) {
+    for (const e of galleryEntries) {
+      if (seenCardIds.has(e.cardId)) continue;
+      if (String(e.cardId).startsWith(q)) {
+        seenCardIds.add(e.cardId);
+        out.push({ key: `pass:${e.cardId}`, code: String(e.cardId), cardId: e.cardId, name: e.name, nameEs: e.nameEs ?? null, cardType: e.cardType ?? null });
+        if (out.length >= 4) break;
+      }
+    }
+  }
+  if (rows) {
+    for (const row of findSetCodeMatches(normalizeSetCode(q), rows, 8)) {
+      if (seenCardIds.has(row.cardId)) continue;
+      seenCardIds.add(row.cardId);
+      const fromGallery = byCardId.get(row.cardId);
+      out.push({
+        key: `set:${row.code}`,
+        code: row.code,
+        cardId: row.cardId,
+        name: fromGallery?.name ?? row.name,
+        nameEs: fromGallery?.nameEs ?? null,
+        // set_codes.json no trae tipo: solo la galería puede darlo.
+        cardType: fromGallery?.cardType ?? null,
+      });
+      if (out.length >= 8) break;
+    }
+  }
+  return out;
 }
 
 interface CardScannerModalProps {
@@ -103,21 +165,47 @@ export function CardScannerModal({
 
   const [cardName, setCardName] = useState('');
   const [codeInput, setCodeInput] = useState('');
-  const [codeSuggestions, setCodeSuggestions] = useState<
-    Array<{ key: string; code: string; cardId: number; name: string; nameEs?: string | null }>
-  >([]);
+  const [codeSuggestions, setCodeSuggestions] = useState<CodeSuggestion[]>([]);
+  // Dropdown tipo select (ítem 14): abierto al enfocar/escribir, opción
+  // activa para teclado (flechas + Enter), Escape cierra.
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [codeActiveIndex, setCodeActiveIndex] = useState(-1);
+  const codeListboxId = useId();
   const codeInputRef = useRef('');
   const setCodesRef = useRef<SetCodeEntry[] | null>(null);
   const setCodesFailedRef = useRef(false);
   const [aliasInput, setAliasInput] = useState('');
-  const [defaultZone, setDefaultZone] = useState<DefaultCardZone>(
-    deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN',
-  );
-  const [quantity, setQuantity] = useState(1);
-  // Cantidad personalizada (solo colección, sin límite): el usuario escribe
-  // un número >= 4. En un mazo el máximo es 3, así que ahí no se muestra.
-  const [qtyCustomOpen, setQtyCustomOpen] = useState(false);
-  const [customQtyInput, setCustomQtyInput] = useState('');
+  // Cantidad con el componente compartido (ítems 9/10): en colección
+  // 1|2|3|Personalizado, en mazo 1-3. `null` = personalizado inválido:
+  // guardar queda deshabilitado hasta escribir un número válido.
+  const [quantity, setQuantity] = useState<number | null>(1);
+  // Parte del mazo destino (ítems 7/13), separada del `defaultZone`
+  // almacenado de la carta: arranca en la pestaña desde la que se abrió
+  // el escáner y el tipo detectado la ajusta (ver applyDetectedZone).
+  // Sin deckContext no se muestra selector.
+  const [targetZone, setTargetZone] = useState<CardZone>(deckContext?.zone ?? 'MAIN');
+  // Tipo de la carta identificada (del índice/fuzzy/código), o null si la
+  // fuente no lo trae. Solo decide zona destino y el defaultZone de una
+  // carta nueva; nunca sobrescribe el de una existente.
+  const [detectedCardType, setDetectedCardType] = useState<string | null>(null);
+  // Ítem 16 (corrección): hubo coincidencia real en ESTA captura
+  // (hash confiado, acuerdo hash+OCR o fuzzy OCR >= 0.6). Se restablece
+  // al iniciar cada captura manual: no arrastra la de la carta anterior.
+  // El Top 3 siempre tiene vecinos, así que hashTop.length no basta:
+  // tras capturar solo se muestra si esto es true.
+  const [hadCoincidence, setHadCoincidence] = useState(false);
+  // Candidata solo-OCR de la captura (fuzzy >= 0.6 sin acuerdo con el
+  // hash ni hash confiado): no se auto-confirma, pero se ofrece como
+  // chip elegible con 1 toque, igual que el Top 3 por imagen.
+  const [ocrCandidate, setOcrCandidate] = useState<{
+    cardId: number;
+    name: string;
+    nameEs?: string | null;
+    cardType?: string | null;
+    matchedLang?: 'en' | 'es';
+  } | null>(null);
+  // La captura manual espera a que termine el frame en vivo en curso.
+  const [captureWaiting, setCaptureWaiting] = useState(false);
 
   const [scanBusy, setScanBusy] = useState(false);
   const [captured, setCaptured] = useState(false);
@@ -135,7 +223,8 @@ export function CardScannerModal({
   const [flash, setFlash] = useState(false);
   const flashTimeoutRef = useRef<number | null>(null);
   /** Efecto de obturador: flash blanco que se desvanece (~350 ms). Se dispara
-   *  en cada captura, manual (Capturar) o automática (acuerdo título+imagen).
+   *  en cada captura: botón Capturar o confirmación automática (OCR+hash
+   *  o coincidencia OCR, vía confirmCandidate).
    *  Usa una animación CSS (corre en el compositor) para que se vea aunque el
    *  hilo principal esté ocupado con el warp/hash de la captura. */
   const triggerFlash = () => {
@@ -143,16 +232,19 @@ export function CardScannerModal({
     if (flashTimeoutRef.current !== null) window.clearTimeout(flashTimeoutRef.current);
     flashTimeoutRef.current = window.setTimeout(() => setFlash(false), 400);
   };
-  // true cuando la confirmación fue por acuerdo título+imagen
-  // (auto-confirmación): se ocultan el marco, el slider/Centrar y el Top 3.
-  const [autoConfirmed, setAutoConfirmed] = useState(false);
+  // Ítem 16: `captured` es el único estado de "foto tomada" para los tres
+  // caminos (botón Capturar, OCR+hash y coincidencia OCR vía
+  // confirmCandidate, que congela con freezePreview). Al capturar se
+  // ocultan el marco, el slider y Centrar; el Top 3 solo sigue visible
+  // si hubo coincidencia real en la sesión (hadCoincidence), no basta
+  // con que hashTop tenga vecinos (siempre los hay).
   // Aviso tras guardar sin cerrar el modal ("Carta agregada, ...").
   const [savedMsg, setSavedMsg] = useState('');
-  const [matches, setMatches] = useState<FuzzySearchMatch[]>([]);
-  const [selectedMatch, setSelectedMatch] = useState<FuzzySearchMatch | null>(null);
+  const [matches, setMatches] = useState<CardSearchMatch[]>([]);
+  const [selectedMatch, setSelectedMatch] = useState<CardSearchMatch | null>(null);
   const [matchSummary, setMatchSummary] = useState<CardPhysicalSummary | null>(null);
   const [updateMatchedPhoto, setUpdateMatchedPhoto] = useState(false);
-  const [copyChoice, setCopyChoice] = useState<'none' | 'pull-from-binder' | 'add-new-copies'>(
+  const [copyChoice, setCopyChoice] = useState<'none' | 'pull-from-binder'>(
     'none',
   );
 
@@ -190,6 +282,17 @@ export function CardScannerModal({
    *  otra carta distinta como vínculo. */
   const scanNameRef = useRef('');
   const lastOcrAtRef = useRef(0);
+  /** El usuario tocó el selector de parte del mazo: su elección manda
+   *  sobre la pestaña SIDE y sobre el tipo detectado (ítem 7). Se
+   *  restablece al reanudar/guardar/reabrir (nueva carta, nueva sesión). */
+  const zoneManualRef = useRef(false);
+  /** Espejo síncrono de detectedCardType: linkCollectionMatch corre tras
+   *  awaits y el estado en su closure puede ser el anterior. */
+  const detectedCardTypeRef = useRef<string | null>(null);
+  /** Token anti-carrera de linkCollectionMatch: cada vínculo nuevo (o
+   *  reset/edición) lo incrementa; una respuesta vieja que llegue tarde
+   *  se descarta en vez de vincular la carta anterior. */
+  const linkTokenRef = useRef(0);
   const confirmedRef = useRef(false);
   const cameraOnRef = useRef(false);
   const thumbUrlRef = useRef<string | null>(null);
@@ -326,23 +429,38 @@ export function CardScannerModal({
     }
   };
 
+  /** Selecciona (o limpia) la carta existente vinculada. Al cambiar de
+   *  carta el resumen físico anterior se descarta al instante: guardar
+   *  queda deshabilitado hasta que cargue el de la nueva (en deck), y la
+   *  elección de copias no hereda la de la carta anterior. */
+  const selectMatch = (match: CardSearchMatch | null) => {
+    setSelectedMatch(match);
+    setMatchSummary(null);
+    setCopyChoice('none');
+  };
+
   /** Limpia los campos del formulario (nombre, código, alias, cantidad,
    *  vínculo con la colección). Lo usan el reset al abrir y el reset tras
    *  guardar. */
   const resetFormFields = () => {
+    linkTokenRef.current += 1;
     setCardName('');
     setCodeInput('');
     codeInputRef.current = '';
     setCodeSuggestions([]);
+    setCodeOpen(false);
+    setCodeActiveIndex(-1);
     setAliasInput('');
     setQuantity(1);
-    setQtyCustomOpen(false);
-    setCustomQtyInput('');
+    setTargetZone(deckContext?.zone ?? 'MAIN');
+    zoneManualRef.current = false;
+    setDetectedCardType(null);
+    detectedCardTypeRef.current = null;
+    setHadCoincidence(false);
+    setOcrCandidate(null);
     setMatches([]);
-    setSelectedMatch(null);
-    setMatchSummary(null);
+    selectMatch(null);
     setUpdateMatchedPhoto(false);
-    setCopyChoice('none');
   };
 
   // Reset al abrir/cerrar + cargar galería de hashes en local.
@@ -360,13 +478,14 @@ export function CardScannerModal({
     setOcrError('');
     setScan(EMPTY_SCAN);
     resetFormFields();
-    setDefaultZone(deckContext?.zone === 'EXTRA' ? 'EXTRA' : 'MAIN');
     confirmedRef.current = false;
+    confirmedCanonicalRef.current = '';
+    confirmedDisplayRef.current = '';
+    scanNameRef.current = '';
     pausedRef.current = false;
     setCaptured(false);
     setFrameScale(0.86);
     setFrameQuad(centeredQuad(0.86, 360, 480));
-    setAutoConfirmed(false);
     setSavedMsg('');
     setFlash(false);
     if (flashTimeoutRef.current !== null) {
@@ -375,11 +494,19 @@ export function CardScannerModal({
     }
     voterRef.current.reset();
     setGalleryState('loading');
-    void loadHashGallery().then((g) => {
-      galleryRef.current = g;
-      pipelineRef.current = new HybridScannerPipeline(g);
-      setGalleryState(g ? 'ready' : 'missing');
-    });
+    void loadHashGallery()
+      .then((g) => {
+        galleryRef.current = g;
+        pipelineRef.current = new HybridScannerPipeline(g);
+        setGalleryState(g ? 'ready' : 'missing');
+      })
+      .catch((err: unknown) => {
+        // Índice y .bin desincronizados: error claro, no galería corrupta.
+        galleryRef.current = null;
+        pipelineRef.current = new HybridScannerPipeline(null);
+        setGalleryState('missing');
+        setErrorMsg(err instanceof Error ? err.message : 'Los datos de las cartas están desincronizados.');
+      });
     return () => {
       stopStream();
       ocrRef.current?.dispose();
@@ -426,30 +553,74 @@ export function CardScannerModal({
     };
   }, [cardName, open]);
 
-  // Resumen físico al seleccionar una carta existente.
+  // Resumen físico al seleccionar una carta existente. Mientras carga,
+  // matchSummary es null y Guardar queda deshabilitado en deck: sin
+  // resumen no se sabe si hay copias que traer ni se debe decidir.
   useEffect(() => {
     if (!selectedMatch) {
       setMatchSummary(null);
       return;
     }
     let cancelled = false;
-    void getCardPhysicalSummary(selectedMatch.id).then((sum) => {
-      if (!cancelled) {
-        setMatchSummary(sum);
-        if (sum.inBinder > 0) setCopyChoice('pull-from-binder');
-        else setCopyChoice('none');
-      }
-    });
+    setMatchSummary(null);
+    void getCardPhysicalSummary(selectedMatch.id)
+      .then((sum) => {
+        if (!cancelled) {
+          setMatchSummary(sum);
+          if (sum.inBinder > 0) setCopyChoice('pull-from-binder');
+          else setCopyChoice('none');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setErrorMsg('No se pudo cargar dónde están las copias de esta carta. Desvincúlala y vuelve a elegirla.');
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [selectedMatch]);
 
+  /** Parte del mazo destino según el tipo detectado (ítem 7).
+   *  Precedencia completa: toque manual del usuario > pestaña SIDE (si
+   *  abrió desde Side, ahí va aunque el tipo diga otra cosa) > tipo
+   *  detectado (`defaultZoneForCardType`: Fusion/Synchro/Xyz/Link ->
+   *  EXTRA, resto -> MAIN) > defaultZone almacenado de la carta existente
+   *  (applyStoredZone, al vincular) > pestaña actual. Tipo desconocido
+   *  (null) conserva la pestaña, no fuerza Main. Sin deckContext no hay
+   *  destino que fijar. */
+  const applyDetectedZone = (cardType?: string | null) => {
+    setDetectedCardType(cardType ?? null);
+    detectedCardTypeRef.current = cardType ?? null;
+    if (!deckContext || zoneManualRef.current) return;
+    if (deckContext.zone === 'SIDE') {
+      setTargetZone('SIDE');
+    } else if (cardType) {
+      setTargetZone(defaultZoneForCardType(cardType));
+    } else {
+      setTargetZone(deckContext.zone);
+    }
+  };
+
+  /** defaultZone almacenado de una carta existente vinculada: solo manda
+   *  si no hubo toque manual, ni pestaña SIDE, ni tipo detectado (la
+   *  precedencia de applyDetectedZone). */
+  const applyStoredZone = (storedZone?: CardZone | null) => {
+    if (!deckContext || !storedZone) return;
+    if (zoneManualRef.current || deckContext.zone === 'SIDE') return;
+    if (detectedCardTypeRef.current) return;
+    setTargetZone(storedZone);
+  };
+
   const linkCollectionMatch = async (name: string, displayName: string = name) => {
+    // Token anti-carrera: si otro vínculo (o un reset/edición) empieza
+    // mientras este busca, esta respuesta se descarta al llegar.
+    const token = ++linkTokenRef.current;
     // El nombre lo puso el escáner/selección, no el usuario al escribir:
     // el buscador en vivo del campo Nombre no debe rebuscar por él.
     scanNameRef.current = displayName;
     const hits = await searchCardsFuzzy(name, 4);
+    if (token !== linkTokenRef.current) return;
     // Solo la misma carta: coincidencia exacta (normalizada) del nombre
     // canónico o de un alias (score 1). Un parecido (score < 1) puede ser
     // otra carta distinta (ej. "Dark Magician Girl" casa 0.97 con
@@ -459,7 +630,10 @@ export function CardScannerModal({
     const exact = hits.filter((h) => h.score >= 1);
     setMatches(exact);
     if (exact[0]) {
-      setSelectedMatch(exact[0]);
+      selectMatch(exact[0]);
+      // Existente: su defaultZone almacenado entra en la precedencia
+      // (debajo del tipo detectado, encima de la pestaña).
+      applyStoredZone(exact[0].defaultZone);
       // Nombre visible: el primer alias guardado si lo hay (suele ser el
       // nombre en español que el usuario usa), si no el visible del escáner
       // (ES oficial de Yugipedia si existe, si no el canónico en inglés).
@@ -485,15 +659,21 @@ export function CardScannerModal({
   /** Candidato identificado por el escáner: `name` es el canónico EN
    *  (para vincular con la colección y guardar) y `nameEs` el ES oficial
    *  del índice, si existe. Lo visible es el ES; lo guardado, el EN.
-   *  `isFusion` = la confirmación fue por acuerdo entre el título leído y
-   *  la imagen (auto-confirmación): entonces se ocultan el marco, el
-   *  slider/Centrar y las sugerencias. */
+   *  Al confirmar se congela la foto (freezePreview -> captured), así que
+   *  marco/slider/Centrar se ocultan igual que con el botón Capturar. */
   const confirmCandidate = async (
-    candidate: { cardId: number; name: string; nameEs?: string | null; matchedLang?: 'en' | 'es' },
-    isFusion = false,
+    candidate: {
+      cardId: number;
+      name: string;
+      nameEs?: string | null;
+      cardType?: string | null;
+      matchedLang?: 'en' | 'es';
+    },
   ) => {
     if (confirmedRef.current) return;
     confirmedRef.current = true;
+    setOcrCandidate(null);
+    applyDetectedZone(candidate.cardType);
     const display = displayCardName(candidate.name, candidate.nameEs, candidate.matchedLang);
     confirmedCanonicalRef.current = candidate.name;
     confirmedDisplayRef.current = display;
@@ -504,7 +684,6 @@ export function CardScannerModal({
     triggerFlash();
     freezePreview();
     setCardName(display);
-    setAutoConfirmed(isFusion);
     setSavedMsg('');
     setScan((s) => ({ ...s, info: `Obtenido automáticamente: "${display}"` }));
     await captureThumbFromVideo();
@@ -626,12 +805,14 @@ export function CardScannerModal({
     }
 
     if (gallery && isHashConfident(hashTop)) {
+      // Coincidencia real (ítem 16): hash confiado en un frame nítido.
+      setHadCoincidence(true);
       const top = hashTop[0]!;
       if (!capture) {
         // En vivo el hash confiado vota; el idioma lo pone el OCR cuando corre.
         updateScan(quality, hashTop, rawOcr, `Coincide con: "${displayCardName(top.name, top.nameEs)}"`);
         drawDebug();
-        voterRef.current.push({ cardId: top.cardId, name: top.name, nameEs: top.nameEs ?? null });
+        voterRef.current.push({ cardId: top.cardId, name: top.name, nameEs: top.nameEs ?? null, cardType: top.cardType ?? null });
         const winner = voterRef.current.winner();
         if (winner) {
           await confirmCandidate(winner);
@@ -666,10 +847,14 @@ export function CardScannerModal({
             nameEs: e.nameEs ?? null,
             normalizedEn: normalizeText(e.name),
             normalizedEs: e.nameEs ? normalizeText(e.nameEs) : undefined,
+            cardType: e.cardType ?? null,
           }));
           const fuzzy = matchTitleFuzzy(rawOcr, fuzzyEntries, 3);
           const best = fuzzy[0];
           if (best && best.score >= 0.6) {
+            // Coincidencia real (ítem 16): fuzzy OCR >= 0.6 (incluye el
+            // acuerdo hash+OCR, que es un subconjunto de este caso).
+            setHadCoincidence(true);
             const ocrCardId = Number(best.cardId);
             const fused = fuseHashAndOcr(hashTop, ocrCardId);
             const bestDisplay = displayCardName(best.name, best.nameEs, best.matchedLang);
@@ -680,19 +865,29 @@ export function CardScannerModal({
             drawDebug();
             if (capture) {
               if (fused) {
-                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs, matchedLang: best.matchedLang }, true);
+                await confirmCandidate({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs, cardType: best.cardType ?? null, matchedLang: best.matchedLang });
               } else if (gallery && isHashConfident(hashTop)) {
                 // El OCR leyó un título pero no casó con el hash; el hash es
                 // confiado, así que se confirma por hash (sin idioma
                 // detectado, nombre en el idioma por defecto).
                 await confirmCandidate(hashTop[0]!);
+              } else {
+                // OCR sola (fuzzy >= 0.6, sin acuerdo ni hash confiado):
+                // no se auto-confirma, pero la candidata queda elegible
+                // como chip de 1 toque junto al Top 3.
+                setOcrCandidate({
+                  cardId: ocrCardId,
+                  name: best.name,
+                  nameEs: best.nameEs ?? null,
+                  cardType: best.cardType ?? null,
+                  matchedLang: best.matchedLang,
+                });
               }
-              // Sin acuerdo y sin hash confiado no se auto-confirma: el usuario elige 1 toque de las sugerencias.
             } else {
-              voterRef.current.push({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs ?? null, matchedLang: best.matchedLang });
+              voterRef.current.push({ cardId: ocrCardId, name: best.name, nameEs: best.nameEs ?? null, cardType: best.cardType ?? null, matchedLang: best.matchedLang });
               const winner = voterRef.current.winner();
               if (winner) {
-                await confirmCandidate(winner, fused !== null);
+                await confirmCandidate(winner);
               }
             }
             return;
@@ -795,19 +990,42 @@ export function CardScannerModal({
    * en el texto "Analizando…" de abajo). Al tocarlo hay un flash blanco
    * breve (efecto de obturador) sobre el preview. */
   const handleCapture = async () => {
-    if (!cameraOn || captured) return;
+    if (!cameraOn || captured || captureWaiting) return;
     if (confirmedRef.current) {
       resumeLive();
       return;
     }
+    // Nueva captura: la coincidencia y la candidata OCR son de ESTA foto,
+    // no se arrastran de la carta anterior.
+    setHadCoincidence(false);
+    setOcrCandidate(null);
+    setErrorMsg('');
     triggerFlash();
     pausedRef.current = true;
     videoRef.current?.pause();
     setCaptured(true);
     // Espera a que termine el frame en vivo en curso, si lo hay (el bucle
-    // ya no arranca otro porque pausedRef está activo).
-    for (let i = 0; i < 30 && busyRef.current; i++) {
-      await new Promise((r) => setTimeout(r, 100));
+    // ya no arranca otro porque pausedRef está activo). La primera
+    // inicialización del OCR puede tardar varios segundos: se espera
+    // hasta 20 s con aviso visible, y si ni así termina se descongela
+    // para reintentar en vez de fallar en silencio o colgar la UI.
+    if (busyRef.current) {
+      setCaptureWaiting(true);
+      setScan((s) => ({ ...s, info: 'Esperando a que termine el análisis anterior…' }));
+      try {
+        for (let i = 0; i < 200 && busyRef.current; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      } finally {
+        setCaptureWaiting(false);
+      }
+      if (busyRef.current) {
+        pausedRef.current = false;
+        setCaptured(false);
+        void videoRef.current?.play().catch(() => {});
+        setErrorMsg('El análisis anterior tardó demasiado y no se tomó la foto. Toca Capturar para reintentar.');
+        return;
+      }
     }
     await captureLiveFrame(true);
   };
@@ -818,10 +1036,19 @@ export function CardScannerModal({
     confirmedRef.current = false;
     confirmedCanonicalRef.current = '';
     confirmedDisplayRef.current = '';
-    setAutoConfirmed(false);
     voterRef.current.reset();
     setScan(EMPTY_SCAN);
     setCaptured(false);
+    // Nueva sesión de escaneo: sin coincidencia previa, sin candidata
+    // OCR, sin tipo y sin toque manual de zona; el destino vuelve a la
+    // pestaña actual. Un vínculo en curso queda invalidado.
+    linkTokenRef.current += 1;
+    setHadCoincidence(false);
+    setOcrCandidate(null);
+    setDetectedCardType(null);
+    detectedCardTypeRef.current = null;
+    zoneManualRef.current = false;
+    setTargetZone(deckContext?.zone ?? 'MAIN');
     void videoRef.current?.play().catch(() => {});
   };
 
@@ -845,6 +1072,11 @@ export function CardScannerModal({
     if (!text) return;
     confirmedCanonicalRef.current = '';
     confirmedDisplayRef.current = '';
+    setOcrCandidate(null);
+    // Texto OCR sin coincidencia: tipo desconocido, la zona conserva la
+    // pestaña (salvo toque manual o pestaña SIDE).
+    applyDetectedZone(null);
+    if (cameraOnRef.current) confirmedRef.current = true;
     freezePreview();
     setCardName(text);
     void linkCollectionMatch(text, text);
@@ -875,79 +1107,101 @@ export function CardScannerModal({
     }
   };
 
-  /** Sugerencias en vivo para el campo de código: passcode (prefijo del
-   *  card_id en la galería) + set codes (prefijo/contiene, sin importar
-   *  el idioma: SR14-SP042 casa con SR14-EN042). Máximo 8. */
-  const computeCodeSuggestions = (q: string, rows: SetCodeEntry[] | null) => {
-    const out: Array<{ key: string; code: string; cardId: number; name: string; nameEs?: string | null }> = [];
-    const gallery = galleryRef.current;
-    const byCardId = new Map<number, { name: string; nameEs?: string | null }>();
-    if (gallery) {
-      for (const e of gallery.entries) byCardId.set(e.cardId, e);
-    }
-    if (/^\d+$/.test(q) && q.length >= 3 && gallery) {
-      for (const e of gallery.entries) {
-        if (String(e.cardId).startsWith(q)) {
-          out.push({ key: `pass:${e.cardId}`, code: String(e.cardId), cardId: e.cardId, name: e.name, nameEs: e.nameEs ?? null });
-          if (out.length >= 4) break;
-        }
-      }
-    }
-    if (rows) {
-      for (const row of findSetCodeMatches(q, rows, 8)) {
-        if (out.some((s) => s.cardId === row.cardId)) continue;
-        const fromGallery = byCardId.get(row.cardId);
-        out.push({
-          key: `set:${row.code}`,
-          code: row.code,
-          cardId: row.cardId,
-          name: fromGallery?.name ?? row.name,
-          nameEs: fromGallery?.nameEs ?? null,
-        });
-        if (out.length >= 8) break;
-      }
-    }
-    return out;
-  };
-
-  /** Escribir en el campo de código busca en vivo (set code y passcode). */
+  /** Escribir en el campo de código busca en vivo (set code y passcode) y
+   *  abre el dropdown con los códigos coincidentes ya filtrados. */
   const onCodeInputChange = (value: string) => {
     codeInputRef.current = value;
     setCodeInput(value);
+    setCodeActiveIndex(-1);
     const q = normalizeCodeQuery(value);
     if (q.length < 2) {
       setCodeSuggestions([]);
+      setCodeOpen(false);
       return;
     }
-    setCodeSuggestions(computeCodeSuggestions(q, setCodesRef.current));
+    setCodeOpen(true);
+    setCodeSuggestions(computeCodeSuggestions(q, setCodesRef.current, galleryRef.current?.entries ?? []));
     void loadSetCodes().then((rows) => {
-      // Solo si la consulta no cambió mientras cargaba el archivo.
+      // Solo si la consulta no cambió mientras cargaba el archivo. No se
+      // reabre el dropdown: si el usuario lo cerró con Escape mientras
+      // cargaba, se respeta.
       if (normalizeCodeQuery(codeInputRef.current) !== q) return;
-      setCodeSuggestions(computeCodeSuggestions(q, rows));
+      setCodeSuggestions(computeCodeSuggestions(q, rows, galleryRef.current?.entries ?? []));
+      setCodeActiveIndex(-1);
     });
   };
 
   /** Aplica una elección del escáner (Top 3, código o sugerencia): nombre
    *  visible (ES oficial si existe), refs canónicas, congela la vista y
    *  vincula con la colección. Devuelve el nombre visible. */
-  const applyScannedChoice = (name: string, nameEs?: string | null): string => {
-    const display = displayCardName(name, nameEs);
+  const applyScannedChoice = (
+    name: string,
+    nameEs?: string | null,
+    cardType?: string | null,
+    matchedLang?: 'en' | 'es',
+  ): string => {
+    const display = displayCardName(name, nameEs, matchedLang);
+    setOcrCandidate(null);
+    applyDetectedZone(cardType);
     confirmedCanonicalRef.current = name;
     confirmedDisplayRef.current = display;
+    // Elección explícita del usuario (Top 3 sigue visible tras capturar,
+    // ítem 16): manda sobre una identificación aún en curso, que ya no
+    // debe sobrescribirla con confirmCandidate. Solo con cámara encendida:
+    // sin cámara no hay proceso en curso y confirmedRef bloquearía el
+    // escaneo al activarla después.
+    if (cameraOnRef.current) confirmedRef.current = true;
     freezePreview();
     setCardName(display);
+    // El Top 3 sigue visible tras capturar/confirmar (ítem 16): si el
+    // usuario elige otra opción, el texto de estado debe seguirla.
+    setScan((prev) => ({ ...prev, info: `"${display}"` }));
     void linkCollectionMatch(name, display);
     return display;
   };
 
   /** Elegir una sugerencia de código: mismo flujo que el Top 3 (nombre
    *  ES visible, vínculo con la colección por el canónico EN). */
-  const selectCodeSuggestion = (s: { cardId: number; name: string; nameEs?: string | null }) => {
-    const display = applyScannedChoice(s.name, s.nameEs);
+  const selectCodeSuggestion = (s: {
+    cardId: number;
+    name: string;
+    nameEs?: string | null;
+    cardType?: string | null;
+  }) => {
+    applyScannedChoice(s.name, s.nameEs, s.cardType ?? null);
     setCodeInput('');
     codeInputRef.current = '';
     setCodeSuggestions([]);
-    setScan((prev) => ({ ...prev, info: `"${display}"` }));
+    setCodeOpen(false);
+    setCodeActiveIndex(-1);
+  };
+
+  /** Teclado del combobox de código: flechas mueven la opción activa
+   *  (cíclico), Enter elige la activa o, sin activa, busca el código
+   *  exacto (mismo flujo que Buscar), Escape cierra el dropdown. */
+  const onCodeInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (codeSuggestions.length === 0) return;
+      e.preventDefault();
+      setCodeOpen(true);
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      setCodeActiveIndex((i) =>
+        i < 0
+          ? delta > 0
+            ? 0
+            : codeSuggestions.length - 1
+          : (i + delta + codeSuggestions.length) % codeSuggestions.length,
+      );
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const active = codeOpen ? codeSuggestions[codeActiveIndex] : undefined;
+      if (active) selectCodeSuggestion(active);
+      else void searchByCode();
+    } else if (e.key === 'Escape' && codeOpen) {
+      e.preventDefault();
+      setCodeOpen(false);
+      setCodeActiveIndex(-1);
+    }
   };
 
   /** Búsqueda por código con el botón Buscar: acepta el passcode de 8
@@ -972,7 +1226,7 @@ export function CardScannerModal({
         return;
       }
       const fromGallery = galleryRef.current?.entries.find((e) => e.cardId === exact.cardId);
-      selectCodeSuggestion({ cardId: exact.cardId, name: fromGallery?.name ?? exact.name, nameEs: fromGallery?.nameEs ?? null });
+      selectCodeSuggestion({ cardId: exact.cardId, name: fromGallery?.name ?? exact.name, nameEs: fromGallery?.nameEs ?? null, cardType: fromGallery?.cardType ?? null });
       setErrorMsg('');
       return;
     }
@@ -987,7 +1241,9 @@ export function CardScannerModal({
       return;
     }
     setErrorMsg('');
-    const display = applyScannedChoice(entry.name, entry.nameEs);
+    setCodeOpen(false);
+    setCodeActiveIndex(-1);
+    const display = applyScannedChoice(entry.name, entry.nameEs, entry.cardType ?? null);
     setScan((s) => ({ ...s, info: `Código ${q}: "${display}"` }));
   };
 
@@ -1013,12 +1269,35 @@ export function CardScannerModal({
 
   if (!open) return null;
 
+  // Límite de copias del mazo (si el contexto lo trae): con reglas
+  // activas manda maxCopiesPerCard (defecto 3); en casual no hay tope de
+  // reglas y el selector ofrece hasta 10 (más si ya había una cantidad
+  // mayor, que el selector incluye como opción).
+  const deckMaxCopies = deckContext
+    ? deckContext.enforceLimits === false
+      ? Math.max(10, quantity ?? 1)
+      : Math.max(1, deckContext.maxCopiesPerCard ?? 3)
+    : 3;
+  // En deck, con carta existente vinculada, no se guarda hasta que el
+  // resumen físico haya cargado (copias disponibles / traer o no).
+  const summaryPending = Boolean(deckContext && selectedMatch && !matchSummary);
+
   const handleSave = async () => {
+    // Cantidad personalizada inválida (null): no se guarda nada.
+    if (quantity === null) return;
+    if (summaryPending) return;
+    const qty = quantity;
+    if (deckContext && deckContext.enforceLimits !== false && qty > deckMaxCopies) {
+      setErrorMsg(`Este mazo permite máximo ${deckMaxCopies} copias por carta.`);
+      return;
+    }
     setErrorMsg('');
     setSaving(true);
     try {
       if (selectedMatch) {
         if (updateMatchedPhoto && thumbBlob) {
+          // Solo foto: al omitir aliases/notes, upsertCard preserva los
+          // almacenados; el escáner no pisa alias ni notas de la existente.
           await upsertCard({
             id: selectedMatch.id,
             name: selectedMatch.name,
@@ -1026,21 +1305,18 @@ export function CardScannerModal({
           });
         }
         if (deckContext) {
+          // Ítem 12: desde Mazos no se ofrece agregar copias nuevas a la
+          // colección; solo usar las existentes (ausente si están en
+          // otro mazo) o traerlas desde la colección. El slot va a la
+          // parte elegida (targetZone), no a la pestaña fija, y el
+          // defaultZone almacenado de la existente no se sobrescribe.
           const action: CopyAction =
-            copyChoice === 'add-new-copies'
-              ? { type: 'add-new-copies', count: quantity }
-              : copyChoice === 'pull-from-binder'
-                ? { type: 'pull-from-binder', count: quantity }
-                : { type: 'none' };
-          await setDeckSlot(
-            deckContext.deckId,
-            selectedMatch.id,
-            deckContext.zone,
-            quantity,
-            action,
-          );
+            copyChoice === 'pull-from-binder'
+              ? { type: 'pull-from-binder', count: qty }
+              : { type: 'none' };
+          await setDeckSlot(deckContext.deckId, selectedMatch.id, targetZone, qty, action);
         } else {
-          await addPhysicalCopies(selectedMatch.id, quantity, BINDER_LOCATION);
+          await addPhysicalCopies(selectedMatch.id, qty, BINDER_LOCATION);
         }
       } else {
         const aliases = aliasInput
@@ -1058,16 +1334,37 @@ export function CardScannerModal({
         if (display && display !== finalName && !aliases.includes(display)) {
           aliases.push(display);
         }
-        const created = await upsertCard({
-          name: finalName,
-          aliases,
-          defaultZone,
-          mediaBlob: thumbBlob ?? undefined,
-          addPhysicalCopies: quantity,
-          copyLocationDeckId: deckContext ? deckContext.deckId : BINDER_LOCATION,
-        });
+        // defaultZone almacenado de la nueva: por tipo si se detectó;
+        // si no, la parte destino (SIDE nunca es default: cae a MAIN).
+        const newDefaultZone = detectedCardType
+          ? defaultZoneForCardType(detectedCardType)
+          : targetZone === 'SIDE'
+            ? 'MAIN'
+            : targetZone;
         if (deckContext) {
-          await setDeckSlot(deckContext.deckId, created.id, deckContext.zone, quantity);
+          // Ítem 12: atómico — crea el registro en la colección y el
+          // slot en el mazo en una sola operación, con las copias
+          // físicas en mano (physicalCopies = cantidad). Si ya existía,
+          // DuplicateCardError y se vincula la existente sin duplicar.
+          await addNewCardToDeck({
+            deckId: deckContext.deckId,
+            zone: targetZone,
+            quantity: qty,
+            name: finalName,
+            aliases,
+            defaultZone: newDefaultZone,
+            mediaBlob: thumbBlob ?? undefined,
+            physicalCopies: qty,
+          });
+        } else {
+          await upsertCard({
+            name: finalName,
+            aliases,
+            defaultZone: newDefaultZone,
+            mediaBlob: thumbBlob ?? undefined,
+            addPhysicalCopies: qty,
+            copyLocationDeckId: BINDER_LOCATION,
+          });
         }
       }
 
@@ -1078,16 +1375,20 @@ export function CardScannerModal({
       if (err instanceof DuplicateCardError) {
         const existingName =
           err.existingCard.aliases[0] || confirmedDisplayRef.current || err.existingCard.name;
-        setSelectedMatch({
+        selectMatch({
           id: err.existingCard.id,
           name: err.existingCard.name,
           score: 1,
           matchedText: err.existingCard.name,
           aliases: err.existingCard.aliases,
+          defaultZone: err.existingCard.defaultZone,
         });
+        applyStoredZone(err.existingCard.defaultZone);
         setCardName(existingName);
         setErrorMsg(
-          `Esta carta ya existe en tu colección como "${existingName}". Revisa las opciones abajo para usarla o añadir copias.`,
+          deckContext
+            ? `Esta carta ya existe en tu colección como "${existingName}". Revisa las opciones abajo para agregarla a este mazo sin duplicar copias.`
+            : `Esta carta ya existe en tu colección como "${existingName}". Revisa las opciones abajo para usarla o añadir copias.`,
         );
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar.');
@@ -1151,8 +1452,8 @@ export function CardScannerModal({
               Foto capturada
             </div>
           )}
-          {/* Marco poligonal (se oculta al confirmar por acuerdo título+imagen). */}
-          <div className={`absolute inset-0 z-10 ${autoConfirmed ? 'invisible' : ''}`}>
+          {/* Marco poligonal (se oculta al capturar la foto, por cualquier camino). */}
+          <div className={`absolute inset-0 z-10 ${captured ? 'invisible' : ''}`}>
             <svg className="absolute inset-0 h-full w-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
               <polygon
                 points={frameQuad.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
@@ -1201,17 +1502,22 @@ export function CardScannerModal({
         {cameraOn && (
           <button
             type="button"
+            disabled={captureWaiting}
             onClick={() => void (captured ? resumeLive() : handleCapture())}
-            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center gap-2"
+            className="w-full py-2.5 rounded-xl bg-emerald-600 disabled:opacity-50 text-white font-bold flex items-center justify-center gap-2"
           >
             <CameraIcon className="w-4 h-4 text-white" />
-            {captured ? 'Volver a capturar' : 'Capturar'}
+            {captureWaiting
+              ? 'Esperando el análisis anterior…'
+              : captured
+                ? 'Volver a capturar'
+                : 'Capturar'}
           </button>
         )}
         {/* Marco ajustable: arrastra las esquinas para cubrir la carta y el
             cuerpo para moverlo; el deslizador y Centrar lo restablecen a un
-            rectángulo centrado. Se oculta al confirmar por acuerdo título+imagen. */}
-        {cameraOn && !autoConfirmed && (
+            rectángulo centrado. Se ocultan al capturar la foto. */}
+        {cameraOn && !captured && (
           <div className="flex items-center gap-2">
             <label htmlFor="frame-size" className="text-zinc-400 whitespace-nowrap">
               Marco
@@ -1274,26 +1580,70 @@ export function CardScannerModal({
         )}
         {scan.info && <p className="text-zinc-400">{scan.info}</p>}
 
-        {/* Sugerencias por imagen (1 toque). Se ocultan al confirmar por
-            acuerdo título+imagen. */}
-        {!autoConfirmed && scan.hashTop.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {scan.hashTop.map((m) => (
+        {/* Sugerencias por imagen (1 toque). Ítem 16: en vivo se muestran
+            para elegir; tras capturar solo siguen si hubo coincidencia
+            real en la sesión (hadCoincidence: hash confiado, acuerdo
+            hash+OCR o fuzzy >= 0.6). hashTop siempre tiene vecinos, así
+            que su longitud no prueba coincidencia. */}
+        {scan.hashTop.length > 0 && (!captured || hadCoincidence) && (
+          <div className="flex flex-col gap-1.5">
+            {captured && (
+              <span className="font-semibold text-zinc-300">
+                ¿Era otra carta? Toca para cambiar
+              </span>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              {scan.hashTop.map((m) => {
+                const chosen = m.name === confirmedCanonicalRef.current;
+                return (
+                  <button
+                    key={`${m.imageId}-${m.cardId}`}
+                    type="button"
+                    aria-pressed={chosen}
+                    onClick={() => {
+                      // Lo visible es el ES oficial si existe; el vínculo con la
+                      // colección y el guardado usan el canónico EN (ver handleSave).
+                      // Elegir una opción congela la vista (como una confirmación)
+                      // para que no se vuelva a lanzar el reconocimiento.
+                      applyScannedChoice(m.name, m.nameEs, m.cardType ?? null);
+                    }}
+                    className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold ${
+                      chosen
+                        ? 'bg-emerald-500 text-zinc-950 border-emerald-300'
+                        : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                    }`}
+                  >
+                    {displayCardName(m.name, m.nameEs)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Candidata solo-OCR de la captura (fuzzy >= 0.6 sin acuerdo con
+            el hash): elegible con 1 toque, sin auto-confirmar. */}
+        {ocrCandidate && captured && (
+          <div className="flex flex-col gap-1.5">
+            <span className="font-semibold text-zinc-300">
+              Por el título leído, ¿es esta carta?
+            </span>
+            <div className="flex flex-wrap gap-1.5">
               <button
-                key={`${m.imageId}-${m.cardId}`}
                 type="button"
-                onClick={() => {
-                  // Lo visible es el ES oficial si existe; el vínculo con la
-                  // colección y el guardado usan el canónico EN (ver handleSave).
-                  // Elegir una opción congela la vista (como una confirmación)
-                  // para que no se vuelva a lanzar el reconocimiento.
-                  applyScannedChoice(m.name, m.nameEs);
-                }}
-                className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold"
+                onClick={() =>
+                  applyScannedChoice(
+                    ocrCandidate.name,
+                    ocrCandidate.nameEs,
+                    ocrCandidate.cardType ?? null,
+                    ocrCandidate.matchedLang,
+                  )
+                }
+                className="px-2.5 py-1 rounded-full border text-[11px] font-semibold bg-amber-500/15 border-amber-400/40 text-amber-200"
               >
-                {displayCardName(m.name, m.nameEs)}
+                {displayCardName(ocrCandidate.name, ocrCandidate.nameEs, ocrCandidate.matchedLang)}
               </button>
-            ))}
+            </div>
           </div>
         )}
 
@@ -1312,41 +1662,114 @@ export function CardScannerModal({
         )}
 
         {/* Rescate por código: passcode de 8 dígitos o código de set.
-            Busca en vivo al escribir (set code sin importar el idioma:
-            SR14-SP042 casa con SR14-EN042; LAVD-ENS10 = Nibiru). */}
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={codeInput}
-            onChange={(e) => onCodeInputChange(e.target.value)}
-            placeholder="Código de carta (ej. LAVD-ENS10 o 95169481)"
-            aria-label="Código de carta"
-            className="flex-1 rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-amber-500"
-          />
-          <button
-            type="button"
-            onClick={() => void searchByCode()}
-            className="px-3 py-2 rounded-xl bg-zinc-800 text-zinc-200 font-semibold"
-          >
-            Buscar
-          </button>
-        </div>
-        {codeSuggestions.length > 0 && (
-          <div className="rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden">
-            {codeSuggestions.map((s) => (
+            Combobox tipo select (ítem 14): al enfocar/escribir se abre el
+            dropdown con los códigos coincidentes filtrados en vivo (set
+            code sin importar el idioma: SR14-SP042 casa con SR14-EN042;
+            LAVD-ENS10 = Nibiru); click o flechas+Enter eligen uno y
+            Buscar/Enter sin opción activa busca el código exacto. */}
+        <div
+          onBlur={(e) => {
+            // Cierra al salir del combobox (input, chevron, Buscar).
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setCodeOpen(false);
+              setCodeActiveIndex(-1);
+            }
+          }}
+        >
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                role="combobox"
+                aria-expanded={codeOpen && normalizeCodeQuery(codeInput).length >= 2}
+                aria-controls={codeSuggestions.length > 0 ? codeListboxId : undefined}
+                aria-activedescendant={
+                  codeOpen && codeActiveIndex >= 0
+                    ? `${codeListboxId}-opt-${codeActiveIndex}`
+                    : undefined
+                }
+                aria-autocomplete="list"
+                autoComplete="off"
+                value={codeInput}
+                onChange={(e) => onCodeInputChange(e.target.value)}
+                onFocus={() => {
+                  if (normalizeCodeQuery(codeInput).length >= 2) setCodeOpen(true);
+                }}
+                onKeyDown={onCodeInputKeyDown}
+                placeholder="Código de carta (ej. LAVD-ENS10 o 95169481)"
+                aria-label="Código de carta"
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-700 pl-3 pr-10 py-2 text-sm text-zinc-100 outline-none focus:border-amber-500"
+              />
               <button
-                key={s.key}
                 type="button"
-                onClick={() => selectCodeSuggestion(s)}
-                className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-800"
+                tabIndex={-1}
+                aria-label={codeOpen ? 'Ocultar códigos coincidentes' : 'Mostrar códigos coincidentes'}
+                aria-expanded={codeOpen}
+                disabled={codeSuggestions.length === 0}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setCodeOpen((o) => !o)}
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 disabled:opacity-30"
               >
-                <span className="font-mono text-amber-300">{s.code}</span>
-                {' — '}
-                <span className="text-zinc-100">{displayCardName(s.name, s.nameEs)}</span>
+                <svg
+                  viewBox="0 0 16 16"
+                  className={`w-4 h-4 transition-transform ${codeOpen ? 'rotate-180' : ''}`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6l4 4 4-4" />
+                </svg>
               </button>
-            ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => void searchByCode()}
+              className="px-3 py-2 rounded-xl bg-zinc-800 text-zinc-200 font-semibold"
+            >
+              Buscar
+            </button>
           </div>
-        )}
+          {codeOpen && normalizeCodeQuery(codeInput).length >= 2 &&
+            (codeSuggestions.length > 0 ? (
+              <ul
+                id={codeListboxId}
+                role="listbox"
+                aria-label="Códigos coincidentes"
+                className="mt-2 rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden divide-y divide-zinc-800 max-h-72 overflow-y-auto"
+              >
+                {codeSuggestions.map((s, i) => (
+                  <li
+                    key={s.key}
+                    id={`${codeListboxId}-opt-${i}`}
+                    role="option"
+                    aria-selected={i === codeActiveIndex}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setCodeActiveIndex(i)}
+                    onClick={() => selectCodeSuggestion(s)}
+                    className={`px-3 py-2.5 text-sm cursor-pointer ${
+                      i === codeActiveIndex ? 'bg-zinc-800' : ''
+                    }`}
+                  >
+                    <span className="font-mono text-amber-300">{s.code}</span>
+                    {' — '}
+                    <span className="text-zinc-100">{displayCardName(s.name, s.nameEs)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p
+                role="status"
+                className="mt-2 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-400"
+              >
+                {setCodesRef.current === null && !setCodesFailedRef.current
+                  ? 'Cargando la lista de códigos…'
+                  : 'Sin códigos coincidentes. Revisa el código o sigue escribiendo.'}
+              </p>
+            ))}
+        </div>
 
         {thumbUrl && (
           <img src={thumbUrl} alt="Captura" className="w-24 rounded-lg border border-zinc-700" />
@@ -1393,7 +1816,10 @@ export function CardScannerModal({
             <label className="font-semibold text-zinc-300">Nombre de carta</label>
             {selectedMatch && (
               <button
-                onClick={() => setSelectedMatch(null)}
+                onClick={() => {
+                  linkTokenRef.current += 1;
+                  selectMatch(null);
+                }}
                 className="text-amber-400 underline"
               >
                 Registrar como carta nueva
@@ -1405,8 +1831,20 @@ export function CardScannerModal({
             value={cardName}
             onChange={(e) => {
               setCardName(e.target.value);
+              // Editó a mano el nombre que puso el escáner: el tipo
+              // detectado ya no es de fiar y el destino revierte a la
+              // pestaña, salvo toque manual de zona o pestaña SIDE
+              // (revertir a SIDE es quedarse en SIDE).
+              if (e.target.value !== scanNameRef.current) {
+                linkTokenRef.current += 1;
+                setDetectedCardType(null);
+                detectedCardTypeRef.current = null;
+                if (!zoneManualRef.current) {
+                  setTargetZone(deckContext?.zone ?? 'MAIN');
+                }
+              }
               if (selectedMatch && e.target.value !== selectedMatch.name) {
-                setSelectedMatch(null);
+                selectMatch(null);
               }
             }}
             placeholder="Nombre de la carta (editable)"
@@ -1424,7 +1862,8 @@ export function CardScannerModal({
               <button
                 key={m.id}
                 onClick={() => {
-                  setSelectedMatch(m);
+                  selectMatch(m);
+                  applyStoredZone(m.defaultZone);
                   setCardName(m.name);
                 }}
                 className="text-left px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 flex items-center justify-between"
@@ -1448,7 +1887,7 @@ export function CardScannerModal({
                 ...matchSummary.inDecks.map((d) => `${d.count} en ${d.deckName}`),
                 ...(matchSummary.inBinder > 0
                   ? [
-                      `${matchSummary.inBinder} en la carpeta (guardadas, sin asignar a ningún mazo)`,
+                      `${matchSummary.inBinder} en tu colección (guardadas, sin asignar a ningún mazo)`,
                     ]
                   : []),
               ].join(' · ') || 'Aún no tienes copias físicas de esta carta'}
@@ -1482,18 +1921,16 @@ export function CardScannerModal({
                       checked={copyChoice === 'pull-from-binder'}
                       onChange={() => setCopyChoice('pull-from-binder')}
                     />
-                    Traer desde la carpeta ({matchSummary.inBinder} disponibles)
+                    Traer desde tu colección ({matchSummary.inBinder} disponibles)
                   </label>
                 )}
-                <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name="scanCopyChoice"
-                    checked={copyChoice === 'add-new-copies'}
-                    onChange={() => setCopyChoice('add-new-copies')}
-                  />
-                  Agregar +{quantity} copia(s) nueva(s) a mi colección
-                </label>
+                {/* Ítem 12: desde Mazos no se agregan copias nuevas a la
+                    colección; solo se usan o se traen las existentes. */}
+                <p className="text-zinc-400">
+                  {copyChoice === 'pull-from-binder'
+                    ? `Se moverán ${Math.min(matchSummary.inBinder, quantity ?? matchSummary.inBinder)} copia(s) desde tu colección a este mazo (las disponibles, hasta la cantidad elegida); no se crean copias nuevas.`
+                    : 'No se mueve ninguna copia física: si están en otro mazo, en este quedará marcada como ausente.'}
+                </p>
               </div>
             )}
           </div>
@@ -1509,112 +1946,68 @@ export function CardScannerModal({
               placeholder="Alias opcional ES/EN (separados por coma)"
               className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-xs text-zinc-100 outline-none"
             />
-            {/* Zona a la que se envía: solo cuando se agrega desde el módulo
-                de decks. Desde la colección no se muestra: la carta va a la
-                colección general y no hay zona que elegir. */}
-            {deckContext && (
-              <div className="flex items-center justify-between text-zinc-300">
-                <span>Zona por defecto:</span>
-                <div className="flex gap-1.5">
-                  {(['MAIN', 'EXTRA'] as const).map((z) => (
-                    <button
-                      key={z}
-                      onClick={() => setDefaultZone(z)}
-                      className={`px-3 py-1 rounded-lg font-semibold ${
-                        defaultZone === z ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-800'
-                      }`}
-                    >
-                      {z}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         )}
 
-        {/* Cantidad de copias. En un mazo el máximo es 3 (solo 1|2|3). En la
-            colección no hay límite: 1|2|3 y "Personalizado" para escribir un
-            número >= 4. */}
-        <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-800 rounded-xl p-2.5">
-          <span className="font-semibold text-zinc-300">
-            {deckContext ? 'Copias en este mazo:' : selectedMatch ? 'Sumar copias nuevas:' : 'Copias físicas iniciales:'}
-          </span>
-          <div className="flex gap-2">
-            {[1, 2, 3].map((n) => (
-              <button
-                key={n}
-                onClick={() => {
-                  setQuantity(n);
-                  setQtyCustomOpen(false);
-                  setCustomQtyInput('');
-                }}
-                className={`w-10 h-9 rounded-lg font-bold text-sm transition ${
-                  quantity === n
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
-                }`}
-              >
-                {n}
-              </button>
-            ))}
-            {!deckContext && (
-              <button
-                onClick={() => {
-                  setQtyCustomOpen(true);
-                  setCustomQtyInput(quantity >= 4 ? String(quantity) : '');
-                }}
-                className={`px-2.5 h-9 rounded-lg font-bold text-xs transition ${
-                  qtyCustomOpen || quantity >= 4
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
-                }`}
-              >
-                Personalizado
-              </button>
-            )}
-          </div>
-        </div>
-        {!deckContext && (qtyCustomOpen || quantity >= 4) && (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <label htmlFor="scan-custom-qty" className="text-zinc-300 font-semibold">
-                Cantidad personalizada:
-              </label>
-              <input
-                id="scan-custom-qty"
-                type="number"
-                min={4}
-                inputMode="numeric"
-                value={customQtyInput}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setCustomQtyInput(value);
-                  const n = parseInt(value, 10);
-                  if (!Number.isNaN(n) && n >= 4) setQuantity(n);
-                }}
-                placeholder="4 o más"
-                className="w-24 rounded-lg bg-zinc-950 border border-zinc-700 px-3 py-1.5 text-sm text-zinc-100 outline-none"
-              />
-            </div>
-            {customQtyInput !== '' &&
-              (Number.isNaN(parseInt(customQtyInput, 10)) || parseInt(customQtyInput, 10) < 4) && (
-                <p className="text-amber-300">El número personalizado debe ser 4 o mayor.</p>
-              )}
-          </div>
+        {/* Parte del mazo destino (ítems 7/13): visible siempre que se
+            escanea desde Mazos, haya o no coincidencia con la colección.
+            Desde la colección no se muestra: no hay parte que elegir. El
+            toque manual manda sobre pestaña SIDE y tipo detectado. */}
+        {deckContext && (
+          <ZoneSelector
+            options={['MAIN', 'EXTRA', 'SIDE'] as const}
+            value={targetZone}
+            onChange={(z) => {
+              zoneManualRef.current = true;
+              setTargetZone(z);
+            }}
+            label="¿En qué parte del mazo?"
+          />
         )}
+
+        {/* Cantidad de copias con el componente compartido (ítems 9/10):
+            en un mazo 1-3; en la colección 1|2|3 y Personalizado. Un
+            personalizado inválido da null y deshabilita Guardar. */}
+        <CopyQuantitySelector
+          mode={deckContext ? 'deck' : 'collection'}
+          value={quantity}
+          onChange={setQuantity}
+          max={deckMaxCopies}
+          label={
+            deckContext
+              ? 'Copias en este mazo:'
+              : selectedMatch
+                ? 'Sumar copias nuevas:'
+                : 'Copias físicas iniciales:'
+          }
+        />
         <p className="text-zinc-500">
-          En un mazo el máximo es 3 copias por carta; en tu colección no hay límite.
+          {deckContext
+            ? deckContext.enforceLimits === false
+              ? 'Mazo casual: sin límite de copias por carta. En tu colección no hay límite.'
+              : `En este mazo el máximo es ${deckMaxCopies} copias por carta; en tu colección no hay límite.`
+            : 'En un mazo el máximo es 3 copias por carta; en tu colección no hay límite.'}
         </p>
+        {deckContext && (
+          <p className="text-zinc-500">
+            La cantidad es el total que quedará en esta parte del mazo, no se suma a las copias que ya haya ahí.
+          </p>
+        )}
 
         {errorMsg && <p className="text-rose-400 font-medium">{errorMsg}</p>}
 
         <button
-          disabled={saving || !cardName.trim()}
+          disabled={saving || !cardName.trim() || quantity === null || summaryPending}
           onClick={handleSave}
           className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-sm"
         >
-          {saving ? 'Guardando...' : selectedMatch ? 'Confirmar y asignar' : 'Guardar carta'}
+          {saving
+            ? 'Guardando...'
+            : summaryPending
+              ? 'Cargando copias…'
+              : selectedMatch
+                ? 'Confirmar y asignar'
+                : 'Guardar carta'}
         </button>
       </div>
     </div>

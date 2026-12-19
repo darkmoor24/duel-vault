@@ -15,11 +15,21 @@ export function CardThumb({ cardId, alt, className = 'w-12 h-16', refreshKey = 0
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
-    void getCardMediaBlob(cardId).then((blob) => {
-      if (!active || !blob) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
-    });
+    // Sin foto (o al cambiar de carta) no se queda la imagen anterior.
+    setUrl(null);
+    void getCardMediaBlob(cardId)
+      .then((blob) => {
+        if (!active) return;
+        if (!blob) {
+          setUrl(null);
+          return;
+        }
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (active) setUrl(null);
+      });
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);

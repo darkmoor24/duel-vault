@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { computeCodeSuggestions } from '../src/scanner/CardScannerModal';
+import { resetDbConnectionForTests, searchCardsFuzzy, upsertCard } from '../src/core/db';
 import { fuzzyTitleScore, normalizeText, trigramSimilarity } from '../src/core/normalize';
 import {
   ART_ROI,
@@ -17,6 +20,7 @@ import {
   hammingDistance,
   isHashConfident,
   laplacianVariance,
+  loadHashGallery,
   mapObjectCoverPoint,
   mapObjectCoverRect,
   matchTitleFuzzy,
@@ -32,6 +36,7 @@ import {
 } from '../src/scanner/pipeline';
 import type { RgbImage } from '../src/scanner/types';
 import { displayCardName } from '../src/scanner/types';
+import { defaultZoneForCardType } from '../src/core/types';
 
 function makeImage(width: number, height: number, fill: (x: number, y: number) => [number, number, number]): RgbImage {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -461,5 +466,221 @@ describe('Marco poligonal: warp de perspectiva (homografía)', () => {
     expect(quadArea(q)).toBeGreaterThan(0.5);
     // Un cuadrilátero colapsado tiene área ~0 (el modal no lo acepta).
     expect(quadArea([q[0], q[0], q[0], q[0]])).toBe(0);
+  });
+});
+
+describe('Ítem 7: tipo de carta -> zona por defecto', () => {
+  it('Fusion/Synchro/Xyz/Link van a EXTRA, también combinados con Pendulum', () => {
+    for (const t of [
+      'Fusion Monster',
+      'Synchro Monster',
+      'XYZ Monster',
+      'Link Monster',
+      'Pendulum Effect Fusion Monster',
+      'Synchro Pendulum Effect Monster',
+      'XYZ Pendulum Effect Monster',
+      'fusion',
+      'synchro',
+      'xyz',
+      'link',
+      'Monstruo de Fusión',
+      'Monstruo de Sincronía',
+      'Monstruo Xyz',
+      'Monstruo de Enlace',
+    ]) {
+      expect(defaultZoneForCardType(t), t).toBe('EXTRA');
+    }
+  });
+
+  it('el resto y lo desconocido van a MAIN; SIDE nunca es default automático', () => {
+    for (const t of [
+      'Effect Monster',
+      'Normal Monster',
+      'Ritual Monster',
+      'Pendulum Effect Monster',
+      'Spell Card',
+      'Trap Card',
+      'Monster',
+      'Spell',
+      'Trap',
+      'Token',
+      'Skill Card',
+      'Side Deck',
+      '',
+      '   ',
+      'tipo inventado',
+    ]) {
+      expect(defaultZoneForCardType(t), t).toBe('MAIN');
+    }
+    expect(defaultZoneForCardType(null)).toBe('MAIN');
+    expect(defaultZoneForCardType(undefined)).toBe('MAIN');
+    expect(defaultZoneForCardType()).toBe('MAIN');
+  });
+
+  it('findTopKHashes, matchTitleFuzzy y el voter propagan cardType (null si no hay)', () => {
+    const gallery: HashGallery = {
+      hashes: new BigUint64Array([0b0000n, 0b0001n]),
+      entries: [
+        { imageId: 1, cardId: 1, name: 'Fusion A', cardType: 'Fusion Monster', hash: 0n },
+        { imageId: 2, cardId: 2, name: 'Spell B', hash: 0n },
+      ],
+    };
+    const top = findTopKHashes(0b0000n, gallery.hashes, gallery.entries, 2);
+    expect(top[0]?.cardType).toBe('Fusion Monster');
+    expect(top[1]?.cardType).toBeNull();
+
+    const hits = matchTitleFuzzy('Fusion A', [
+      {
+        cardId: '1',
+        name: 'Fusion A',
+        cardType: 'Fusion Monster',
+        normalizedEn: normalizeText('Fusion A'),
+      },
+    ]);
+    expect(hits[0]?.cardType).toBe('Fusion Monster');
+
+    const voter = new MultiFrameVoter();
+    voter.push({ cardId: 1, name: 'Fusion A', cardType: 'Fusion Monster' });
+    voter.push({ cardId: 1, name: 'Fusion A' });
+    voter.push({ cardId: 1, name: 'Fusion A', cardType: 'Fusion Monster' });
+    expect(voter.winner()?.cardType).toBe('Fusion Monster');
+  });
+
+  describe('loadHashGallery lee type/card_type opcional del índice', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('acepta `type`, `card_type` y su ausencia sin romper índices viejos', async () => {
+      const index = [
+        { image_id: 1, card_id: 1, name: 'A', name_es: null, type: 'Link Monster' },
+        { image_id: 2, card_id: 2, name: 'B', card_type: 'Spell Card' },
+        { image_id: 3, card_id: 3, name: 'C', name_es: 'Ce' },
+        { image_id: 4, card_id: 4, name: 'D', type: '', card_type: 'Trap Card' },
+      ];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) =>
+          url.endsWith('.bin')
+            ? { ok: true, arrayBuffer: async () => new BigUint64Array([1n, 2n, 3n, 4n]).buffer }
+            : { ok: true, json: async () => index },
+        ),
+      );
+      const gallery = await loadHashGallery('./ml/');
+      expect(gallery?.entries.map((e) => e.cardType)).toEqual([
+        'Link Monster',
+        'Spell Card',
+        null,
+        'Trap Card',
+      ]);
+      expect(gallery?.entries[2]?.nameEs).toBe('Ce');
+    });
+  });
+});
+
+describe('Dropdown de código: idioma en la consulta y passcode sin duplicados', () => {
+  const rows: SetCodeEntry[] = [
+    { code: 'LAVD-ENS10', norm: normalizeSetCode('LAVD-ENS10'), cardId: 27204311, name: 'Nibiru, the Primal Being' },
+    { code: 'MP22-EN261', norm: normalizeSetCode('MP22-EN261'), cardId: 27204311, name: 'Nibiru, the Primal Being' },
+    { code: 'SR14-EN042', norm: normalizeSetCode('SR14-EN042'), cardId: 95169481, name: 'Diamond Dire Wolf' },
+  ];
+  const galleryEntries = [
+    { imageId: 1, cardId: 27204311, name: 'Nibiru, the Primal Being', nameEs: 'Nibiru, el Ser Primigenio', cardType: 'Effect Monster', hash: 0n },
+    // Misma carta, segunda imagen: el passcode no debe duplicarla.
+    { imageId: 2, cardId: 27204311, name: 'Nibiru, the Primal Being', hash: 0n },
+    { imageId: 3, cardId: 95169481, name: 'Diamond Dire Wolf', nameEs: 'Lobo Terrible de Diamantes', cardType: 'XYZ Monster', hash: 0n },
+  ];
+
+  it('el set code en español sugiere la impresión EN (SR14-SP042, LAVD-ENS10)', () => {
+    expect(computeCodeSuggestions('SR14-SP042', rows, galleryEntries).map((s) => s.code))
+      .toEqual(['SR14-EN042']);
+    expect(computeCodeSuggestions('LAVD-ENS10', rows, galleryEntries).map((s) => s.code))
+      .toEqual(['LAVD-ENS10']);
+    // Idioma a medias mientras se escribe.
+    expect(computeCodeSuggestions('SR14-SP', rows, galleryEntries).map((s) => s.code))
+      .toEqual(['SR14-EN042']);
+    // Nombre ES y tipo vienen de la galería.
+    const [s] = computeCodeSuggestions('SR14-SP042', rows, galleryEntries);
+    expect(s?.nameEs).toBe('Lobo Terrible de Diamantes');
+    expect(s?.cardType).toBe('XYZ Monster');
+  });
+
+  it('passcode intacto y deduplicado por cardId', () => {
+    const hits = computeCodeSuggestions('2720', rows, galleryEntries);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.code).toBe('27204311');
+    expect(hits[0]?.cardId).toBe(27204311);
+  });
+});
+
+describe('loadHashGallery valida la sincronía índice/binario', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('index.length !== hashes.length da un error claro, no una galería corrupta', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.endsWith('.bin')
+          ? { ok: true, arrayBuffer: async () => new BigUint64Array([1n]).buffer }
+          : {
+              ok: true,
+              json: async () => [
+                { image_id: 1, card_id: 1, name: 'A' },
+                { image_id: 2, card_id: 2, name: 'B' },
+              ],
+            },
+      ),
+    );
+    await expect(loadHashGallery('./ml/')).rejects.toThrow(/desincronizado.*2 entradas.*1 hashes/);
+  });
+});
+
+describe('upsertCard preserva alias/notas si el input los omite (foto existente)', () => {
+  beforeEach(async () => {
+    await resetDbConnectionForTests();
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase('duel-vault-db');
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => resolve();
+    });
+  });
+
+  afterEach(async () => {
+    await resetDbConnectionForTests();
+  });
+
+  it('actualizar solo la foto no borra alias, notas ni defaultZone', async () => {
+    const card = await upsertCard({
+      name: 'Diamond Dire Wolf',
+      aliases: ['Lobo Terrible de Diamantes'],
+      notes: 'copia foil',
+      defaultZone: 'EXTRA',
+    });
+    const updated = await upsertCard({
+      id: card.id,
+      name: card.name,
+      mediaBlob: new Blob(['jpeg'], { type: 'image/jpeg' }),
+    });
+    expect(updated.aliases).toEqual(['Lobo Terrible de Diamantes']);
+    expect(updated.notes).toBe('copia foil');
+    expect(updated.defaultZone).toBe('EXTRA');
+    // El vínculo del escáner trae el defaultZone almacenado.
+    const hits = await searchCardsFuzzy('Diamond Dire Wolf');
+    expect(hits[0]?.id).toBe(card.id);
+    expect(hits[0]?.defaultZone).toBe('EXTRA');
+  });
+
+  it('un valor presente sí reemplaza: aliases [] y notes "" limpian', async () => {
+    const card = await upsertCard({
+      name: 'Dark Magician',
+      aliases: ['Mago Oscuro'],
+      notes: 'nota',
+    });
+    const cleared = await upsertCard({ id: card.id, name: card.name, aliases: [], notes: '' });
+    expect(cleared.aliases).toEqual([]);
+    expect(cleared.notes).toBeUndefined();
   });
 });
