@@ -322,8 +322,10 @@ export function setActivePlayer(state: DuelSessionState, activePlayer: 0 | 1): D
 export function endTurn(state: DuelSessionState): DuelSessionState {
   const nextPlayer = state.turn.activePlayer === 0 ? 1 : 0;
   const players = clonePlayers(state.players);
-  // El jugador que entra a su turno recupera su Normal Summon.
-  players[nextPlayer].normalSummonUsed = false;
+  // Al pasar el turno se desactivan ambas marcas: la del jugador que sale
+  // se apaga en ese momento y la del que entra arranca disponible.
+  players[0].normalSummonUsed = false;
+  players[1].normalSummonUsed = false;
   return {
     ...state,
     players,

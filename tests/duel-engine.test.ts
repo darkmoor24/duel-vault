@@ -336,13 +336,13 @@ describe('duel-panel engine', () => {
     // Toggle de nuevo desmarca (corrección de toque accidental).
     expect(toggleNormalSummon(marked, 0).players[0].normalSummonUsed).toBe(false);
 
-    // Al terminar el turno, el jugador que entra recupera su Normal Summon;
-    // el que sale conserva su marca hasta que vuelva a ser su turno.
+    // Al pasar el turno se desactivan ambas marcas: la del jugador que
+    // sale se apaga en ese momento y la del que entra arranca disponible.
     const bothMarked = toggleNormalSummon(marked, 1);
     const next = endTurn(bothMarked);
     expect(next.turn.activePlayer).toBe(1);
     expect(next.players[1].normalSummonUsed).toBe(false);
-    expect(next.players[0].normalSummonUsed).toBe(true);
+    expect(next.players[0].normalSummonUsed).toBe(false);
 
     // Duelo nuevo limpia ambas marcas.
     const fresh = startNewDuel(bothMarked, 0);
