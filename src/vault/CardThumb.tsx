@@ -7,9 +7,12 @@ interface CardThumbProps {
   alt: string;
   className?: string;
   refreshKey?: number;
+  /** Imagen en línea para rellenar cuando la carta no tiene foto propia. */
+  fallbackUrl?: string | null;
 }
 
-export function CardThumb({ cardId, alt, className = 'w-12 h-16', refreshKey = 0 }: CardThumbProps) {
+export function CardThumb({ cardId, alt, className = 'w-12 h-16', refreshKey = 0, fallbackUrl }: CardThumbProps) {
+  const [fallbackFailed, setFallbackFailed] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,6 +38,18 @@ export function CardThumb({ cardId, alt, className = 'w-12 h-16', refreshKey = 0
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [cardId, refreshKey]);
+
+  if (!url && fallbackUrl && !fallbackFailed) {
+    return (
+      <img
+        src={fallbackUrl}
+        alt={alt}
+        loading="lazy"
+        onError={() => setFallbackFailed(true)}
+        className={`${className} rounded-lg object-cover border border-cyan-500/30 shrink-0`}
+      />
+    );
+  }
 
   if (!url) {
     return (

@@ -30,6 +30,12 @@ import { CardThumb } from './CardThumb';
 import { DeckAddCardModal, DeckAssembleModal } from './DeckEditorModals';
 import { DeckCreatorModal } from './DeckCreatorModal';
 import { CopyQuantitySelector, errorMessage, useFuzzyCardIds } from './vaultShared';
+import {
+  loadCardCatalog,
+  loadOnlineIllustrationsEnabled,
+  saveOnlineIllustrationsEnabled,
+} from './cardCatalog';
+import { normalizeText } from '../core/normalize';
 
 /** Etiqueta y estilo del badge de validez (modo casual / válido / violación). */
 function getValidityBadge(
@@ -83,6 +89,32 @@ export function DeckEditor({
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
+  const [fillOnlineImages, setFillOnlineImages] = useState(loadOnlineIllustrationsEnabled);
+  const [onlineImageByName, setOnlineImageByName] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+
+  useEffect(() => {
+    if (!fillOnlineImages || onlineImageByName.size > 0) return;
+    let active = true;
+    void loadCardCatalog()
+      .then((catalog) => {
+        if (!active) return;
+        const map = new Map<string, string>();
+        for (const card of catalog.cards) {
+          if (!card.imageUrl) continue;
+          map.set(card.normalizedName, card.imageUrl);
+          if (card.normalizedNameEs) map.set(card.normalizedNameEs, card.imageUrl);
+        }
+        setOnlineImageByName(map);
+      })
+      .catch(() => {
+        // Sin catálogo, las cartas sin foto siguen con el icono.
+      });
+    return () => {
+      active = false;
+    };
+  }, [fillOnlineImages, onlineImageByName.size]);
   const [allCards, setAllCards] = useState<CardWithLocationSummary[]>([]);
   const [addQuery, setAddQuery] = useState('');
   const addFilteredIds = useFuzzyCardIds(addQuery, allCards);
@@ -225,7 +257,7 @@ export function DeckEditor({
 
       {/* Header & Workspace Split */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row max-w-6xl mx-auto w-full">
-        <div className="p-4 pb-3 border-b md:border-b-0 md:border-r border-cyan-400/15 md:w-80 lg:w-96 shrink-0 flex flex-col gap-3 bg-slate-950/35">
+        <div className="p-4 pb-4 border-b md:border-b-0 md:border-r border-cyan-400/15 md:w-80 lg:w-96 shrink-0 flex flex-col gap-4 bg-slate-950/35">
           <div className="flex items-center justify-between gap-2">
             {!onOpenMenu && (
               <button
@@ -266,7 +298,7 @@ export function DeckEditor({
               <button
                 type="button"
                 onClick={() => setEditingName(true)}
-                className="flex-1 text-left font-bold text-sm sm:text-base text-white truncate flex items-center gap-1.5"
+                className="flex-1 min-h-11 text-left font-black text-lg text-white truncate flex items-center gap-2"
                 title="Tocar para renombrar"
               >
                 <span className="truncate">{deck.name}</span>
@@ -277,17 +309,17 @@ export function DeckEditor({
           </div>
 
           {/* Validity & Assemble Banner */}
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className={`px-2 py-0.5 rounded-md font-semibold ${validityBadge.className}`}>
+          <div className="flex flex-col gap-2 text-xs">
+            <span className={`self-start px-2.5 py-1 rounded-md font-semibold ${validityBadge.className}`}>
               {validityBadge.label}
           </span>
 
           {totalMissingPhysical > 0 && (
             <button
               onClick={handleOpenAssemble}
-              className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold"
+              className="min-h-11 w-full rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-black active:scale-[0.99] transition"
             >
-              Armar mazo ({totalMissingPhysical} falt.)
+              Armar mazo · traer {totalMissingPhysical} carta(s) faltante(s)
             </button>
           )}
         </div>
@@ -304,7 +336,7 @@ export function DeckEditor({
         )}
 
         {/* Zone Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 pt-1 text-xs font-bold">
+        <div className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-800 bg-slate-950/70 p-1 text-xs font-bold" role="tablist" aria-label="Secciones del mazo">
           {([
             { id: 'MAIN' as const, label: `Main (${validity.mainCount})` },
             { id: 'EXTRA' as const, label: `Extra (${validity.extraCount}/15)` },
@@ -313,7 +345,9 @@ export function DeckEditor({
             <button
               key={z.id}
               onClick={() => setActiveZone(z.id)}
-              className={`py-2 rounded-xl transition ${
+              role="tab"
+              aria-selected={activeZone === z.id}
+              className={`min-h-11 rounded-xl transition ${
                 activeZone === z.id
                   ? 'bg-zinc-800 text-amber-400 border border-zinc-700'
                   : 'bg-zinc-900 text-zinc-400'
@@ -324,10 +358,32 @@ export function DeckEditor({
           ))}
         </div>
 
-        {/* Add Actions: control único Escanear/Manual (ítem 13) + picker de
-            cartas ya registradas como tercer camino. */}
-        <div className="flex flex-col gap-2 text-xs">
+        {/* Agregar cartas: acción principal primero (catálogo), luego
+            caminos secundarios; divulgación progresiva para opciones. */}
+        <div className="flex flex-col gap-2">
+          <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+            Agregar cartas
+          </span>
+          <button
+            type="button"
+            onClick={() => setCreatorOpen(true)}
+            className="min-h-12 w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-black active:scale-[0.99] transition"
+          >
+            Crear con catálogo
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPickedCard(null);
+              setAddQuery('');
+              setAddModalOpen(true);
+            }}
+            className="min-h-11 w-full rounded-xl bg-slate-900 border border-cyan-500/30 hover:border-cyan-300/60 text-cyan-100 text-xs font-bold active:scale-[0.99] transition"
+          >
+            + De mi colección
+          </button>
           <AddCardControls
+            className="w-full [&>button]:flex-1 [&>button]:justify-center [&>button]:min-h-11"
             deckContext={{
               deckId: deck.id,
               deckName: deck.name,
@@ -339,25 +395,28 @@ export function DeckEditor({
               void refreshDeck();
             }}
           />
-          <button
-            type="button"
-            onClick={() => {
-              setPickedCard(null);
-              setAddQuery('');
-              setAddModalOpen(true);
-            }}
-            className="py-2 rounded-xl bg-slate-900 border border-cyan-500/30 hover:border-cyan-300/60 text-cyan-100 font-semibold"
-          >
-            + De mi colección
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreatorOpen(true)}
-            className="py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black"
-          >
-            Crear con catálogo
-          </button>
         </div>
+
+        <details className="rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-1">
+          <summary className="min-h-11 flex items-center cursor-pointer text-xs font-bold text-slate-300">
+            Opciones de vista
+          </summary>
+          <label className="flex items-start gap-2.5 pb-3 text-xs text-slate-300 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={fillOnlineImages}
+            onChange={(e) => {
+              setFillOnlineImages(e.target.checked);
+              saveOnlineIllustrationsEnabled(e.target.checked);
+            }}
+            className="h-5 w-5 shrink-0"
+          />
+          <span>
+            <span className="font-bold text-slate-100">Rellenar con imagen en línea</span>{' '}
+            las cartas sin foto propia (requiere internet; tu foto siempre va primero)
+          </span>
+          </label>
+        </details>
 
         {actionError && <p className="text-xs text-rose-400">{actionError}</p>}
       </div>
@@ -397,7 +456,20 @@ export function DeckEditor({
               className="cyber-card rounded-2xl p-3 flex flex-col gap-2 text-xs"
             >
               <div className="flex items-center gap-3">
-                <CardThumb cardId={card.id} alt={card.name} className="w-11 h-14" />
+                <CardThumb
+                  cardId={card.id}
+                  alt={card.name}
+                  className="w-11 h-14"
+                  fallbackUrl={
+                    fillOnlineImages
+                      ? (onlineImageByName.get(normalizeText(card.name)) ??
+                        card.aliases
+                          .map((alias) => onlineImageByName.get(normalizeText(alias)))
+                          .find(Boolean) ??
+                        null)
+                      : null
+                  }
+                />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-sm truncate">{card.name}</span>
