@@ -40,12 +40,16 @@ Se pueden importar varios mazos de una vez.
   `nombreEs` es opcional y se guarda como alias en español.
 - `cantidad`: 1, 2 o 3 por zona (Main, Extra y Side cuentan por separado).
 - `copiasFisicas`:
-  - `"coleccion"` (por defecto): trae a cada mazo las copias que ya están en
-    tu colección; las que no tengas quedan como faltantes, sin inventar copias.
-  - `"registrar"`: usa primero las de tu colección y registra como nuevas
-    solo las faltantes, ya puestas en el mazo.
+  - `"coleccion"` (por defecto): registra en tu colección las copias que
+    falten y las pone en el primer mazo que las necesita. Una staple
+    compartida entre varios mazos existe una sola vez (el total físico es
+    el máximo que pide un solo mazo) y en los demás queda ausente con su
+    ubicación actual.
+  - `"registrar"`: igual que `"coleccion"`.
   - `"ninguna"`: importa solo la lista, sin mover ni crear copias físicas.
-- Las cartas se buscan por nombre o alias; si una no existe en tu colección,
-  se registra sin copias físicas.
+- Las cartas se buscan por nombre o alias; si una no existe, se registra
+  junto con sus copias físicas en tu colección.
+- Reimportar el mismo JSON reusa los mazos por nombre y no duplica copias,
+  así que sirve para reparar una importación anterior.
 - También se aceptan claves en inglés (`name`, `quantity`, `mainDeck`,
   `extraDeck`, `sideDeck`, `decks`) y un solo mazo sin envolver en `mazos`.

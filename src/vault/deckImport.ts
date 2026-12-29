@@ -1,7 +1,9 @@
 import {
   DuplicateCardError,
+  addPhysicalCopies,
   createDeck,
   listCardsWithLocations,
+  listDecksWithSummaries,
   setDeckSlot,
   upsertCard,
 } from '../core/db';
@@ -25,9 +27,11 @@ import type { CardZone } from '../core/types';
  *   ]
  * }
  *
- * copiasFisicas: "coleccion" (trae las que ya tienes, las demás quedan
- * faltantes), "registrar" (usa colección primero y registra las faltantes)
- * o "ninguna" (solo la lista). También se aceptan claves en inglés
+ * copiasFisicas: "coleccion" (registra en tu colección las copias que
+ * falten y las pone en el primer mazo que las necesita; las staples
+ * compartidas no se duplican: el total físico es el máximo que pide un
+ * solo mazo), "registrar" (igual que "coleccion") o "ninguna" (solo la
+ * lista, sin copias físicas). También se aceptan claves en inglés
  * (name/quantity/mainDeck/extraDeck/sideDeck/decks) y un solo mazo sin
  * envolver en "mazos".
  */
@@ -139,15 +143,24 @@ export interface DeckImportResult {
   cardCount: number;
 }
 
-/** Crea los mazos importados; las cartas se buscan por nombre o alias. */
+/**
+ * Crea (o reusa por nombre) los mazos importados. Las cartas se buscan por
+ * nombre o alias. Salvo "ninguna", las copias físicas que falten se
+ * registran primero en la colección: el total físico de cada carta es el
+ * máximo que pide un solo mazo, para que una staple compartida entre
+ * varios mazos exista una sola vez y quede ubicada en el primer mazo que
+ * la necesita; en los demás queda ausente con esa ubicación.
+ */
 export async function importDecks(parsed: ParsedDeckImport): Promise<DeckImportResult> {
   const existing = await listCardsWithLocations();
   const byNormalized = new Map<string, string>();
+  const totalCopiesById = new Map<string, number>();
   for (const item of existing) {
     byNormalized.set(normalizeText(item.card.name), item.card.id);
     for (const alias of item.card.aliases) {
       byNormalized.set(normalizeText(alias), item.card.id);
     }
+    totalCopiesById.set(item.card.id, item.totalCopies);
   }
 
   const resolveCardId = async (card: ImportDeckCard): Promise<string> => {
@@ -162,6 +175,7 @@ export async function importDecks(parsed: ParsedDeckImport): Promise<DeckImportR
         addPhysicalCopies: 0,
       });
       byNormalized.set(normalizeText(created.name), created.id);
+      totalCopiesById.set(created.id, 0);
       return created.id;
     } catch (err) {
       if (err instanceof DuplicateCardError) return err.existingCard.id;
@@ -169,23 +183,57 @@ export async function importDecks(parsed: ParsedDeckImport): Promise<DeckImportR
     }
   };
 
-  const deckNames: string[] = [];
-  let cardCount = 0;
+  // Resolver todas las cartas y el máximo físico por carta antes de crear.
+  const resolvedDecks: Array<{
+    name: string;
+    entries: Array<{ cardId: string; zone: CardZone; quantity: number }>;
+  }> = [];
+  const maxNeededByCard = new Map<string, number>();
   for (const deck of parsed.decks) {
-    const created = await createDeck(deck.name);
-    deckNames.push(created.name);
+    const entries: Array<{ cardId: string; zone: CardZone; quantity: number }> = [];
+    const neededInDeck = new Map<string, number>();
     for (const zone of ['MAIN', 'EXTRA', 'SIDE'] as CardZone[]) {
       for (const card of deck.zones[zone]) {
         const cardId = await resolveCardId(card);
-        const action =
-          parsed.physicalMode === 'registrar'
-            ? { type: 'add-new-copies' as const, count: card.quantity }
-            : parsed.physicalMode === 'coleccion'
-              ? { type: 'pull-from-binder' as const, count: card.quantity }
-              : { type: 'none' as const };
-        await setDeckSlot(created.id, cardId, zone, card.quantity, action);
-        cardCount += card.quantity;
+        entries.push({ cardId, zone, quantity: card.quantity });
+        neededInDeck.set(cardId, (neededInDeck.get(cardId) ?? 0) + card.quantity);
       }
+    }
+    for (const [cardId, needed] of neededInDeck) {
+      maxNeededByCard.set(cardId, Math.max(maxNeededByCard.get(cardId) ?? 0, needed));
+    }
+    resolvedDecks.push({ name: deck.name, entries });
+  }
+
+  if (parsed.physicalMode !== 'ninguna') {
+    for (const [cardId, maxNeeded] of maxNeededByCard) {
+      const missing = maxNeeded - (totalCopiesById.get(cardId) ?? 0);
+      if (missing > 0) await addPhysicalCopies(cardId, missing);
+    }
+  }
+
+  const existingDecks = await listDecksWithSummaries();
+  const deckIdByName = new Map(
+    existingDecks.map((item) => [normalizeText(item.deck.name), item.deck.id]),
+  );
+
+  const deckNames: string[] = [];
+  let cardCount = 0;
+  for (const deck of resolvedDecks) {
+    let deckId = deckIdByName.get(normalizeText(deck.name));
+    if (!deckId) {
+      const created = await createDeck(deck.name);
+      deckId = created.id;
+      deckIdByName.set(normalizeText(created.name), created.id);
+    }
+    deckNames.push(deck.name);
+    for (const entry of deck.entries) {
+      const action =
+        parsed.physicalMode === 'ninguna'
+          ? { type: 'none' as const }
+          : { type: 'pull-from-binder' as const, count: entry.quantity };
+      await setDeckSlot(deckId, entry.cardId, entry.zone, entry.quantity, action);
+      cardCount += entry.quantity;
     }
   }
   return { deckNames, cardCount };

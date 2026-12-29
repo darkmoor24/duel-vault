@@ -71,8 +71,16 @@ describe('vault query, movement, and audio helpers', () => {
     expect(result).toEqual({ deckNames: ['Principal'], cardCount: 6 });
     const decks = await listDecksWithSummaries();
     expect(decks).toHaveLength(1);
-    expect(decks[0]?.presentPhysicalCount).toBe(3);
-    expect(decks[0]?.missingPhysicalCount).toBe(3);
+    // Las copias que faltaban se registraron en la colección y entraron.
+    expect(decks[0]?.presentPhysicalCount).toBe(6);
+    expect(decks[0]?.missingPhysicalCount).toBe(0);
+
+    // Reimportar el mismo JSON reusa el mazo y no duplica copias.
+    await importDecks(parsed);
+    expect(await listDecksWithSummaries()).toHaveLength(1);
+    const ash = await searchCardsFuzzy('Ash Blossom');
+    const summary = await getCardPhysicalSummary(ash[0]!.id);
+    expect(summary.totalCopies).toBe(3);
     expect(() => parseDeckImportJson('{no es json')).toThrow(/JSON válido/);
   });
 
