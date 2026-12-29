@@ -1153,3 +1153,18 @@ button,
   30% { opacity: 1; }
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1.35) rotate(160deg); }
 }
+
+/* Marco de daño progresivo: entra y pulsa lento según severidad. */
+.wear-frame {
+  animation: wear-frame-pulse 4.6s ease-in-out infinite alternate;
+}
+.wear-frame[data-severity='1'] { opacity: 0.38; }
+.wear-frame[data-severity='2'] { opacity: 0.62; }
+.wear-frame[data-severity='3'] { opacity: 0.92; filter: hue-rotate(-38deg) saturate(1.5); }
+@keyframes wear-frame-pulse {
+  0% { transform: scale(1.06); }
+  100% { transform: scale(1.0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wear-frame { animation: none; }
+}

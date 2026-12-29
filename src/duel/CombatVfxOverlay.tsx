@@ -1,4 +1,5 @@
 import type React from 'react';
+import { DAMAGE_WEAR_FRAME } from '../assets/damageWearFrame';
 import {
   CROSS_LAYOUTS,
   type CombatVfxState,
@@ -68,77 +69,26 @@ const BOLT_TWIG_PATH =
   'M156 14 L172 22 L184 34 M128 54 L138 42 L150 38 M118 68 L134 64 L152 72 M58 84 L40 82 L24 92 M86 52 L80 38 L66 30 M113 80 L102 94 L94 112';
 
 /**
- * Desgaste progresivo del panel: escamas de pintura que se despegan de
- * los bordes conforme bajan los LP (1: <8000, 2: <5000, 3: <=2000).
- * Animación lenta de despegue, sin cristal roto y sin tapar el centro.
+ * Daño progresivo del panel: marco de cristal agrietado (asset base de
+ * Sergio, fondo de damero removido) que entra desde los bordes conforme
+ * bajan los LP (1: <8000, 2: <5000, 3: <=2000), con pulso lento.
  */
-const WEAR_FLAKES: ReadonlyArray<{
-  points: string;
-  severity: 1 | 2 | 3;
-  delay: string;
-  x: string;
-  y: string;
-  rot: string;
-}> = [
-  { points: '0,0 26,0 18,7 8,10 0,6', severity: 1, delay: '0s', x: '1px', y: '1px', rot: '1.5deg' },
-  { points: '200,120 174,120 182,113 192,110 200,114', severity: 1, delay: '0.7s', x: '-1px', y: '-1px', rot: '-1.5deg' },
-  { points: '0,34 9,38 6,48 0,50', severity: 1, delay: '1.3s', x: '1px', y: '0px', rot: '2deg' },
-  { points: '200,0 174,0 182,7 192,10 200,6', severity: 2, delay: '0.4s', x: '-1px', y: '1px', rot: '-2deg' },
-  { points: '0,120 26,120 18,113 8,110 0,114', severity: 2, delay: '1s', x: '1px', y: '-1px', rot: '1.5deg' },
-  { points: '200,70 191,74 194,84 200,86', severity: 2, delay: '1.6s', x: '-1px', y: '0px', rot: '-2deg' },
-  { points: '52,0 78,0 70,6 58,8', severity: 2, delay: '0.9s', x: '0px', y: '1px', rot: '1deg' },
-  { points: '122,120 148,120 140,114 128,112', severity: 2, delay: '1.9s', x: '0px', y: '-1px', rot: '-1deg' },
-  { points: '84,0 116,0 106,9 92,10', severity: 3, delay: '0.2s', x: '0px', y: '1.5px', rot: '2deg' },
-  { points: '84,120 116,120 106,111 92,110', severity: 3, delay: '1.1s', x: '0px', y: '-1.5px', rot: '-2deg' },
-  { points: '0,58 11,62 8,74 0,76', severity: 3, delay: '0.6s', x: '1.5px', y: '0px', rot: '2.5deg' },
-  { points: '200,44 189,48 192,60 200,62', severity: 3, delay: '1.5s', x: '-1.5px', y: '0px', rot: '-2.5deg' },
-];
-
 export function PersistentWearOverlay({
-  idx,
   wearSeverity,
 }: {
   idx: 0 | 1;
   wearSeverity: 0 | 1 | 2 | 3;
 }) {
   if (wearSeverity === 0) return null;
-  const isCritical = wearSeverity === 3;
   return (
-    <svg
-      viewBox="0 0 200 120"
-      preserveAspectRatio="none"
-      data-severity={wearSeverity}
-      className="wear-overlay pointer-events-none absolute inset-0 w-full h-full"
+    <img
+      src={DAMAGE_WEAR_FRAME}
+      alt=""
       aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={`wearPaint-${idx}`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={isCritical ? '#7f1d1d' : '#334155'} stopOpacity="0.95" />
-          <stop offset="55%" stopColor={isCritical ? '#b45309' : '#64748b'} stopOpacity="0.85" />
-          <stop offset="100%" stopColor="#0f172a" stopOpacity="0.9" />
-        </linearGradient>
-      </defs>
-      {WEAR_FLAKES.filter((flake) => flake.severity <= wearSeverity).map((flake, i) => (
-        <polygon
-          key={i}
-          points={flake.points}
-          fill={`url(#wearPaint-${idx})`}
-          stroke={isCritical ? '#f59e0b' : '#94a3b8'}
-          strokeOpacity="0.55"
-          strokeWidth="0.8"
-          strokeLinejoin="round"
-          className="wear-flake"
-          style={
-            {
-              animationDelay: flake.delay,
-              '--wear-x': flake.x,
-              '--wear-y': flake.y,
-              '--wear-rot': flake.rot,
-            } as React.CSSProperties
-          }
-        />
-      ))}
-    </svg>
+      data-severity={wearSeverity}
+      className="wear-frame pointer-events-none absolute inset-0 w-full h-full object-cover"
+      draggable={false}
+    />
   );
 }
 
