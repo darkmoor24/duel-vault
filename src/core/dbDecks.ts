@@ -399,7 +399,11 @@ export async function setDeckSlot(
     result.pulledFromBinder = await pullFrom(BINDER_LOCATION, copyAction.count);
     await createCopies(copyAction.count - result.pulledFromBinder, false);
   } else if (copyAction.type === 'add-new-copies') {
-    await createCopies(copyAction.count, true);
+    // Nunca duplicar: si ya hay copias en la colección, esas entran al
+    // mazo primero y solo se registran nuevas por las que falten. El
+    // excedente tampoco se crea en la colección.
+    result.pulledFromBinder = await pullFrom(BINDER_LOCATION, copyAction.count);
+    await createCopies(copyAction.count - result.pulledFromBinder, false);
   }
 
   await bumpChangesInTx(tx.objectStore('app_state'));

@@ -38,6 +38,17 @@ describe('vault query, movement, and audio helpers', () => {
   beforeEach(clearDb);
   afterEach(resetDbConnectionForTests);
 
+  it('registrar copias en un mazo usa primero las de la colección, sin duplicar', async () => {
+    const deck = await createDeck('Test');
+    const card = await upsertCard({ name: 'Worldsea Dragon Zealantis', addPhysicalCopies: 5 });
+    await setDeckSlot(deck.id, card.id, 'MAIN', 3, { type: 'add-new-copies', count: 3 });
+    await setDeckSlot(deck.id, card.id, 'SIDE', 2, { type: 'add-new-copies', count: 2 });
+    const summary = await getCardPhysicalSummary(card.id);
+    expect(summary.totalCopies).toBe(5);
+    expect(summary.inBinder).toBe(0);
+    expect(summary.inDecks).toEqual([{ deckId: deck.id, deckName: 'Test', count: 5 }]);
+  });
+
   it('lists cards with locations, media blobs, and moves/removes physical copies safely', async () => {
     const deckA = await createDeck('Fire Kings');
     const deckB = await createDeck('Rescue-ACE');

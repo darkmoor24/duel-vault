@@ -98,7 +98,12 @@ export function DeckEditor({
 
   const loadDetails = useCallback(async () => {
     try {
-      const res = await getDeckDetails(deckId);
+      let res = await getDeckDetails(deckId);
+      if (!res.deck.enforceLimits) {
+        // Las reglas aplican por defecto: mazos casual viejos se activan.
+        await setDeckEnforceLimits(deckId, true);
+        res = await getDeckDetails(deckId);
+      }
       setDetails(res);
       setNameDraft(res.deck.name);
     } catch {
@@ -269,20 +274,6 @@ export function DeckEditor({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={async () => {
-                await setDeckEnforceLimits(deck.id, !deck.enforceLimits);
-                await refreshDeck();
-              }}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 border ${
-                deck.enforceLimits
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
-                  : 'bg-slate-900 border-slate-700 text-slate-300'
-              }`}
-            >
-              {deck.enforceLimits ? 'Reglas ON' : 'Casual'}
-            </button>
           </div>
 
           {/* Validity & Assemble Banner */}
@@ -430,9 +421,6 @@ export function DeckEditor({
                         max={Math.max(MAX_COPIES_PER_ZONE, slot.quantity)}
                       />
                     </div>
-                    <span className="text-zinc-400 tabular-nums">
-                      Físicas: {st.present}/{st.needed}
-                    </span>
                   </div>
                 </div>
               </div>

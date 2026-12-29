@@ -76,7 +76,6 @@ export function DecksView({
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
-  const [enforceLimits, setEnforceLimits] = useState(true);
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -112,7 +111,7 @@ export function DecksView({
     setCreating(true);
     setCreateError('');
     try {
-      const created = await createDeck(newName, { enforceLimits });
+      const created = await createDeck(newName);
       setCreateOpen(false);
       setNewName('');
       await loadDecks();
@@ -137,7 +136,6 @@ export function DecksView({
             type="button"
             onClick={() => {
               setNewName('');
-              setEnforceLimits(true);
               setCreateError('');
               setCreateOpen(true);
             }}
@@ -230,15 +228,6 @@ export function DecksView({
               aria-label="Nombre del mazo"
               className="w-full min-h-11 rounded-xl bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
             />
-            <label className="flex items-center justify-between gap-3 min-h-11 text-slate-300 cursor-pointer">
-              <span>Aplicar límites (40-60 / 15 / máx 3)</span>
-              <input
-                type="checkbox"
-                checked={enforceLimits}
-                onChange={(e) => setEnforceLimits(e.target.checked)}
-                className="h-5 w-5 shrink-0 accent-amber-500"
-              />
-            </label>
             {createError && (
               <p role="alert" className="text-rose-400">
                 {createError}
