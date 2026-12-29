@@ -99,6 +99,89 @@ export function DecksView({
   const [menuBusy, setMenuBusy] = useState(false);
   const longPressTimer = useRef<number | null>(null);
   const longPressFired = useRef(false);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
+  const selectionMode = selectedIds.size > 0;
+
+  const toggleSelected = (deckId: string) => {
+    setConfirmDeleteSelected(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(deckId)) next.delete(deckId);
+      else next.add(deckId);
+      return next;
+    });
+  };
+
+  const buildDecksJson = async (items: DeckSummaryItem[]): Promise<string> => {
+    const mazos = [];
+    for (const item of items) {
+      const details = await getDeckDetails(item.deck.id);
+      const zoneCards = (zone: string) =>
+        details.slots
+          .filter((slot) => slot.zone === zone)
+          .map((slot) => ({
+            nombre: details.cardsById[slot.cardId]?.name ?? slot.cardId,
+            cantidad: slot.quantity,
+          }));
+      mazos.push({
+        nombre: item.deck.name,
+        main: zoneCards('MAIN'),
+        extra: zoneCards('EXTRA'),
+        side: zoneCards('SIDE'),
+      });
+    }
+    return JSON.stringify(
+      { formato: 'duel-vault-deck', version: 1, copiasFisicas: 'coleccion', mazos },
+      null,
+      2,
+    );
+  };
+
+  const copyOrDownloadJson = async (json: string, fileName: string): Promise<string> => {
+    try {
+      await navigator.clipboard.writeText(json);
+      return 'JSON copiado al portapapeles.';
+    } catch {
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      return 'JSON descargado.';
+    }
+  };
+
+  const handleExportSelected = async () => {
+    if (menuBusy || selectedIds.size === 0) return;
+    setMenuBusy(true);
+    try {
+      const items = decks.filter((d) => selectedIds.has(d.deck.id));
+      const json = await buildDecksJson(items);
+      setMenuMsg(await copyOrDownloadJson(json, 'mazos-duel-vault.json'));
+    } catch (err) {
+      setMenuMsg(errorMessage(err, 'No se pudieron exportar los mazos.'));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (menuBusy || selectedIds.size === 0) return;
+    setMenuBusy(true);
+    try {
+      for (const deckId of selectedIds) await deleteDeck(deckId);
+      setSelectedIds(new Set());
+      setConfirmDeleteSelected(false);
+      await loadDecks();
+      onDataChanged();
+    } catch (err) {
+      setMenuMsg(errorMessage(err, 'No se pudieron eliminar los mazos.'));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
 
   const openDeckMenu = (item: DeckSummaryItem) => {
     setMenuDeck(item);
@@ -113,7 +196,8 @@ export function DecksView({
     longPressTimer.current = window.setTimeout(() => {
       longPressFired.current = true;
       navigator.vibrate?.(30);
-      openDeckMenu(item);
+      if (selectedIds.size > 0) toggleSelected(item.deck.id);
+      else openDeckMenu(item);
     }, 500);
   };
 
@@ -186,43 +270,8 @@ export function DecksView({
     if (!menuDeck || menuBusy) return;
     setMenuBusy(true);
     try {
-      const details = await getDeckDetails(menuDeck.deck.id);
-      const zoneCards = (zone: string) =>
-        details.slots
-          .filter((slot) => slot.zone === zone)
-          .map((slot) => ({
-            nombre: details.cardsById[slot.cardId]?.name ?? slot.cardId,
-            cantidad: slot.quantity,
-          }));
-      const json = JSON.stringify(
-        {
-          formato: 'duel-vault-deck',
-          version: 1,
-          copiasFisicas: 'coleccion',
-          mazos: [
-            {
-              nombre: menuDeck.deck.name,
-              main: zoneCards('MAIN'),
-              extra: zoneCards('EXTRA'),
-              side: zoneCards('SIDE'),
-            },
-          ],
-        },
-        null,
-        2,
-      );
-      try {
-        await navigator.clipboard.writeText(json);
-        setMenuMsg('JSON del mazo copiado al portapapeles.');
-      } catch {
-        const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${menuDeck.deck.name}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        setMenuMsg('JSON del mazo descargado.');
-      }
+      const json = await buildDecksJson([menuDeck]);
+      setMenuMsg(await copyOrDownloadJson(json, `${menuDeck.deck.name}.json`));
     } catch (err) {
       setMenuMsg(errorMessage(err, 'No se pudo exportar el mazo.'));
     } finally {
@@ -307,6 +356,16 @@ export function DecksView({
           <button
             type="button"
             onClick={() => {
+              if (selectionMode) setSelectedIds(new Set());
+              else if (decks[0]) setSelectedIds(new Set([decks[0].deck.id]));
+            }}
+            className="min-h-10 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-amber-400/60 text-slate-100 text-xs font-bold"
+          >
+            {selectionMode ? 'Cancelar' : 'Seleccionar'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setImportError('');
               setImportMsg('');
               setImportOpen(true);
@@ -352,7 +411,8 @@ export function DecksView({
                     longPressFired.current = false;
                     return;
                   }
-                  setSelectedDeckId(deck.id);
+                  if (selectionMode) toggleSelected(deck.id);
+                  else setSelectedDeckId(deck.id);
                 }}
                 onPointerDown={() => startLongPress(item)}
                 onPointerUp={cancelLongPress}
@@ -363,8 +423,24 @@ export function DecksView({
                   openDeckMenu(item);
                 }}
                 aria-label={`Abrir mazo ${deck.name}. ${status.label}. Físicas presentes ${presentPhysicalCount} de ${totalNeededCount}.`}
-                className="cyber-card group text-left hover:border-cyan-400/50 rounded-2xl overflow-hidden flex flex-col h-full active:scale-[0.99] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                className={`cyber-card group relative text-left rounded-2xl overflow-hidden flex flex-col h-full active:scale-[0.99] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                  selectedIds.has(deck.id)
+                    ? 'border-2 border-amber-400 ring-2 ring-amber-400/50'
+                    : 'hover:border-cyan-400/50'
+                }`}
               >
+                {selectionMode && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute z-10 m-2 flex h-7 w-7 items-center justify-center rounded-full border-2 text-sm font-black ${
+                      selectedIds.has(deck.id)
+                        ? 'border-amber-300 bg-amber-500 text-slate-950'
+                        : 'border-slate-400 bg-slate-950/80 text-transparent'
+                    }`}
+                  >
+                    ✓
+                  </span>
+                )}
                 {/* Caja de deck: gradiente e icono propios, sin assets de terceros. */}
                 <span
                   aria-hidden="true"
@@ -452,6 +528,51 @@ export function DecksView({
         </ModalOverlay>
       )}
 
+      {selectionMode && (
+        <div className="shrink-0 border-t border-zinc-800 bg-zinc-950/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-black text-amber-200 tabular-nums">
+              {selectedIds.size} seleccionado(s)
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set(decks.map((d) => d.deck.id)))}
+              className="min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-100"
+            >
+              Todos
+            </button>
+            <span className="flex-1" />
+            <button
+              type="button"
+              disabled={menuBusy}
+              onClick={() => void handleExportSelected()}
+              className="min-h-10 px-3 rounded-lg bg-slate-900 border border-cyan-500/40 text-xs font-bold text-cyan-100 disabled:opacity-40"
+            >
+              Exportar JSON
+            </button>
+            {confirmDeleteSelected ? (
+              <button
+                type="button"
+                disabled={menuBusy}
+                onClick={() => void handleDeleteSelected()}
+                className="min-h-10 px-3 rounded-lg bg-rose-700 text-xs font-black text-white disabled:opacity-40"
+              >
+                Sí, eliminar {selectedIds.size}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteSelected(true)}
+                className="min-h-10 px-3 rounded-lg bg-rose-950/60 border border-rose-500/40 text-xs font-bold text-rose-200"
+              >
+                Eliminar
+              </button>
+            )}
+          </div>
+          {menuMsg && <p className="text-xs text-emerald-300">{menuMsg}</p>}
+        </div>
+      )}
+
       {menuDeck && (
         <ModalOverlay
           className="bg-slate-950/80 backdrop-blur-sm items-end sm:items-center p-3 sm:p-4"
@@ -468,6 +589,16 @@ export function DecksView({
               className="min-h-12 rounded-xl bg-slate-900 border border-slate-700 font-bold text-slate-100 active:scale-95 transition"
             >
               Abrir mazo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds(new Set([menuDeck.deck.id]));
+                setMenuDeck(null);
+              }}
+              className="min-h-12 rounded-xl bg-slate-900 border border-slate-700 font-bold text-slate-100 active:scale-95 transition"
+            >
+              Seleccionar varios
             </button>
             <div className="flex gap-2">
               <input
