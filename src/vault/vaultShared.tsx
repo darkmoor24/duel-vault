@@ -349,3 +349,85 @@ export function QtySelector({
     </div>
   );
 }
+
+export type SortOrder = 'nombre-az' | 'nombre-za' | 'fecha-nueva' | 'fecha-vieja' | 'actualizada';
+
+export const SORT_OPTIONS: ReadonlyArray<{ value: SortOrder; label: string }> = [
+  { value: 'nombre-az', label: 'Nombre A-Z' },
+  { value: 'nombre-za', label: 'Nombre Z-A' },
+  { value: 'fecha-nueva', label: 'Más recientes' },
+  { value: 'fecha-vieja', label: 'Más antiguos' },
+  { value: 'actualizada', label: 'Última edición' },
+];
+
+export function readStoredSortOrder(key: string): SortOrder {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return SORT_OPTIONS.some((option) => option.value === stored)
+      ? (stored as SortOrder)
+      : 'nombre-az';
+  } catch {
+    return 'nombre-az';
+  }
+}
+
+export function storeSortOrder(key: string, order: SortOrder): void {
+  try {
+    window.localStorage.setItem(key, order);
+  } catch {
+    // Sin almacenamiento el orden solo dura esta sesión.
+  }
+}
+
+export function sortByOrder<T>(
+  items: readonly T[],
+  order: SortOrder,
+  get: (item: T) => { name: string; createdAt: number; updatedAt: number },
+): T[] {
+  const sorted = [...items];
+  sorted.sort((a, b) => {
+    const ga = get(a);
+    const gb = get(b);
+    switch (order) {
+      case 'nombre-za':
+        return gb.name.localeCompare(ga.name, 'es');
+      case 'fecha-nueva':
+        return gb.createdAt - ga.createdAt;
+      case 'fecha-vieja':
+        return ga.createdAt - gb.createdAt;
+      case 'actualizada':
+        return gb.updatedAt - ga.updatedAt;
+      default:
+        return ga.name.localeCompare(gb.name, 'es');
+    }
+  });
+  return sorted;
+}
+
+export function SortSelect({
+  value,
+  onChange,
+  label,
+}: {
+  value: SortOrder;
+  onChange: (order: SortOrder) => void;
+  label: string;
+}) {
+  return (
+    <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+      <span>Ordenar</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as SortOrder)}
+        aria-label={label}
+        className="min-h-10 rounded-xl bg-slate-950/90 border border-cyan-500/25 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-cyan-400"
+      >
+        {SORT_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}

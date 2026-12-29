@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createDeck,
   deleteDeck,
@@ -13,7 +13,15 @@ import { AppTopBar } from '../shell/AppTopBar';
 import { DeckStackIcon, PlusIcon } from '../shell/Icons';
 import { DeckEditor } from './DeckEditor';
 import { DECK_IMPORT_EXAMPLE, importDecks, parseDeckImportJson } from './deckImport';
-import { ModalOverlay, errorMessage } from './vaultShared';
+import {
+  ModalOverlay,
+  SortSelect,
+  errorMessage,
+  readStoredSortOrder,
+  sortByOrder,
+  storeSortOrder,
+  type SortOrder,
+} from './vaultShared';
 
 interface DecksViewProps {
   syncVersion: number;
@@ -82,6 +90,18 @@ export function DecksView({
   hasAlertDot = false,
 }: DecksViewProps) {
   const [decks, setDecks] = useState<DeckSummaryItem[]>([]);
+  const [sortOrder, setSortOrder] = useState<SortOrder>(() =>
+    readStoredSortOrder('duel-vault-decks-sort'),
+  );
+  const sortedDecks = useMemo(
+    () =>
+      sortByOrder(decks, sortOrder, (item) => ({
+        name: item.deck.name,
+        createdAt: item.deck.createdAt,
+        updatedAt: item.deck.updatedAt,
+      })),
+    [decks, sortOrder],
+  );
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -390,7 +410,20 @@ export function DecksView({
         }
       />
 
-      <div className="flex-1 overflow-y-auto p-4 [--safe-pb:2rem] [--safe-pl:1rem] [--safe-pr:1rem] safe-pb safe-pl safe-pr">
+      <div className="shrink-0 px-4 pt-3 [--safe-pl:1rem] [--safe-pr:1rem] safe-pl safe-pr">
+        <div className="max-w-5xl mx-auto flex justify-end">
+          <SortSelect
+            value={sortOrder}
+            label="Ordenar mazos"
+            onChange={(order) => {
+              setSortOrder(order);
+              storeSortOrder('duel-vault-decks-sort', order);
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 [--safe-pb:2rem] [--safe-pl:1rem] [--safe-pr:1rem] safe-pl safe-pr">
         <div className="max-w-5xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 content-start">
           {decks.length === 0 && (
             <div className="col-span-full text-center py-12 text-xs text-slate-400">
@@ -398,7 +431,7 @@ export function DecksView({
             </div>
           )}
 
-          {decks.map((item) => {
+          {sortedDecks.map((item) => {
             const { deck, validity, missingPhysicalCount, presentPhysicalCount, totalNeededCount } =
               item;
             const status = getDeckStatus(item);

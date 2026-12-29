@@ -13,7 +13,15 @@ import { canvasToJpegBlob, downscaleImageFile } from '../shell/imageUtils';
 import { AddCardControls } from './AddCardControls';
 import { CollectionCardModal } from './CollectionCardModal';
 import { CardThumb } from './CardThumb';
-import { errorMessage, useFuzzyCardIds } from './vaultShared';
+import {
+  SortSelect,
+  errorMessage,
+  readStoredSortOrder,
+  sortByOrder,
+  storeSortOrder,
+  useFuzzyCardIds,
+  type SortOrder,
+} from './vaultShared';
 
 type CollectionLayout = 'list' | 'grid' | 'image';
 
@@ -101,6 +109,9 @@ export function CollectionView({
   const [query, setQuery] = useState('');
   const matchedIds = useFuzzyCardIds(query, cards);
   const [layout, setLayout] = useState<CollectionLayout>(readStoredLayout);
+  const [sortOrder, setSortOrder] = useState<SortOrder>(() =>
+    readStoredSortOrder('duel-vault-collection-sort'),
+  );
 
   // Edit Modal (la creación vive en AddCardControls)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -147,9 +158,13 @@ export function CollectionView({
   }, [photoPreviewUrl]);
 
   const visibleCards = useMemo(() => {
-    if (!matchedIds) return cards;
-    return cards.filter((c) => matchedIds.has(c.card.id));
-  }, [cards, matchedIds]);
+    const filtered = matchedIds ? cards.filter((c) => matchedIds.has(c.card.id)) : cards;
+    return sortByOrder(filtered, sortOrder, (item) => ({
+      name: item.card.name,
+      createdAt: item.card.createdAt,
+      updatedAt: item.card.updatedAt,
+    }));
+  }, [cards, matchedIds, sortOrder]);
 
   /** Limpia foto, resumen, confirmación de borrado y error del formulario. */
   const resetFormState = () => {
@@ -391,6 +406,14 @@ export function CollectionView({
             placeholder="Buscar carta por nombre o alias (ES/EN)..."
             aria-label="Buscar carta por nombre o alias"
             className="flex-1 min-w-0 min-h-10 rounded-xl bg-slate-950/90 border border-cyan-500/25 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-cyan-400"
+          />
+          <SortSelect
+            value={sortOrder}
+            label="Ordenar colección"
+            onChange={(order) => {
+              setSortOrder(order);
+              storeSortOrder('duel-vault-collection-sort', order);
+            }}
           />
           <div
             role="group"
