@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { createDeck, listDecksWithSummaries, type DeckSummaryItem } from '../core/db';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createDeck,
+  deleteDeck,
+  getDeckDetails,
+  listDecksWithSummaries,
+  renameDeck,
+  setDeckSlot,
+  type DeckSummaryItem,
+} from '../core/db';
 import { MIN_MAIN_DECK_CARDS } from '../core/types';
 import { AppTopBar } from '../shell/AppTopBar';
 import { DeckStackIcon, PlusIcon } from '../shell/Icons';
@@ -84,6 +92,143 @@ export function DecksView({
   const [importError, setImportError] = useState('');
   const [importMsg, setImportMsg] = useState('');
   const [importing, setImporting] = useState(false);
+  const [menuDeck, setMenuDeck] = useState<DeckSummaryItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [menuMsg, setMenuMsg] = useState('');
+  const [menuBusy, setMenuBusy] = useState(false);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressFired = useRef(false);
+
+  const openDeckMenu = (item: DeckSummaryItem) => {
+    setMenuDeck(item);
+    setConfirmDelete(false);
+    setRenameDraft(item.deck.name);
+    setMenuMsg('');
+  };
+
+  const startLongPress = (item: DeckSummaryItem) => {
+    longPressFired.current = false;
+    if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    longPressTimer.current = window.setTimeout(() => {
+      longPressFired.current = true;
+      navigator.vibrate?.(30);
+      openDeckMenu(item);
+    }, 500);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    longPressTimer.current = null;
+  };
+
+  const refreshAfterMenuAction = async (msg: string) => {
+    setMenuMsg(msg);
+    await loadDecks();
+    onDataChanged();
+  };
+
+  const handleDeleteDeck = async () => {
+    if (!menuDeck || menuBusy) return;
+    setMenuBusy(true);
+    try {
+      await deleteDeck(menuDeck.deck.id);
+      setMenuDeck(null);
+      await loadDecks();
+      onDataChanged();
+    } catch (err) {
+      setMenuMsg(errorMessage(err, 'No se pudo eliminar el mazo.'));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const handleRenameDeck = async () => {
+    if (!menuDeck || menuBusy || !renameDraft.trim()) return;
+    setMenuBusy(true);
+    try {
+      await renameDeck(menuDeck.deck.id, renameDraft);
+      await refreshAfterMenuAction(`Mazo renombrado a "${renameDraft.trim()}".`);
+      setMenuDeck(null);
+    } catch (err) {
+      setMenuMsg(errorMessage(err, 'No se pudo renombrar el mazo.'));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const handleDuplicateDeck = async () => {
+    if (!menuDeck || menuBusy) return;
+    setMenuBusy(true);
+    try {
+      const details = await getDeckDetails(menuDeck.deck.id);
+      const base = `${menuDeck.deck.name} (copia)`;
+      let name = base;
+      let n = 2;
+      const names = new Set(decks.map((d) => d.deck.name.toLowerCase()));
+      while (names.has(name.toLowerCase())) name = `${base} ${n++}`;
+      const created = await createDeck(name);
+      for (const slot of details.slots) {
+        await setDeckSlot(created.id, slot.cardId, slot.zone, slot.quantity, { type: 'none' });
+      }
+      await refreshAfterMenuAction(
+        `Se duplicó como "${name}" (solo la lista; las copias físicas no se mueven).`,
+      );
+      setMenuDeck(null);
+    } catch (err) {
+      setMenuMsg(errorMessage(err, 'No se pudo duplicar el mazo.'));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const handleExportDeck = async () => {
+    if (!menuDeck || menuBusy) return;
+    setMenuBusy(true);
+    try {
+      const details = await getDeckDetails(menuDeck.deck.id);
+      const zoneCards = (zone: string) =>
+        details.slots
+          .filter((slot) => slot.zone === zone)
+          .map((slot) => ({
+            nombre: details.cardsById[slot.cardId]?.name ?? slot.cardId,
+            cantidad: slot.quantity,
+          }));
+      const json = JSON.stringify(
+        {
+          formato: 'duel-vault-deck',
+          version: 1,
+          copiasFisicas: 'coleccion',
+          mazos: [
+            {
+              nombre: menuDeck.deck.name,
+              main: zoneCards('MAIN'),
+              extra: zoneCards('EXTRA'),
+              side: zoneCards('SIDE'),
+            },
+          ],
+        },
+        null,
+        2,
+      );
+      try {
+        await navigator.clipboard.writeText(json);
+        setMenuMsg('JSON del mazo copiado al portapapeles.');
+      } catch {
+        const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${menuDeck.deck.name}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setMenuMsg('JSON del mazo descargado.');
+      }
+    } catch (err) {
+      setMenuMsg(errorMessage(err, 'No se pudo exportar el mazo.'));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
 
   const loadDecks = useCallback(async () => {
     setDecks(await listDecksWithSummaries());
@@ -202,7 +347,21 @@ export function DecksView({
               <button
                 key={deck.id}
                 type="button"
-                onClick={() => setSelectedDeckId(deck.id)}
+                onClick={() => {
+                  if (longPressFired.current) {
+                    longPressFired.current = false;
+                    return;
+                  }
+                  setSelectedDeckId(deck.id);
+                }}
+                onPointerDown={() => startLongPress(item)}
+                onPointerUp={cancelLongPress}
+                onPointerLeave={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openDeckMenu(item);
+                }}
                 aria-label={`Abrir mazo ${deck.name}. ${status.label}. Físicas presentes ${presentPhysicalCount} de ${totalNeededCount}.`}
                 className="cyber-card group text-left hover:border-cyan-400/50 rounded-2xl overflow-hidden flex flex-col h-full active:scale-[0.99] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
               >
@@ -289,6 +448,86 @@ export function DecksView({
                 {creating ? 'Creando...' : 'Crear'}
               </button>
             </div>
+          </div>
+        </ModalOverlay>
+      )}
+
+      {menuDeck && (
+        <ModalOverlay
+          className="bg-slate-950/80 backdrop-blur-sm items-end sm:items-center p-3 sm:p-4"
+          onClose={() => setMenuDeck(null)}
+        >
+          <div className="cyber-drawer w-full max-w-sm border border-cyan-400/30 rounded-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2 text-sm">
+            <h2 className="font-black text-base text-white truncate">{menuDeck.deck.name}</h2>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDeckId(menuDeck.deck.id);
+                setMenuDeck(null);
+              }}
+              className="min-h-12 rounded-xl bg-slate-900 border border-slate-700 font-bold text-slate-100 active:scale-95 transition"
+            >
+              Abrir mazo
+            </button>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                aria-label="Nuevo nombre del mazo"
+                className="flex-1 min-w-0 min-h-12 rounded-xl bg-slate-950 border border-cyan-500/30 px-3 text-sm text-white outline-none focus:border-cyan-400"
+              />
+              <button
+                type="button"
+                disabled={menuBusy || !renameDraft.trim() || renameDraft.trim() === menuDeck.deck.name}
+                onClick={() => void handleRenameDeck()}
+                className="min-h-12 px-4 rounded-xl bg-slate-900 border border-slate-700 font-bold text-slate-100 disabled:opacity-40 active:scale-95 transition"
+              >
+                Renombrar
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={menuBusy}
+              onClick={() => void handleDuplicateDeck()}
+              className="min-h-12 rounded-xl bg-slate-900 border border-slate-700 font-bold text-slate-100 disabled:opacity-40 active:scale-95 transition"
+            >
+              Duplicar mazo (solo la lista)
+            </button>
+            <button
+              type="button"
+              disabled={menuBusy}
+              onClick={() => void handleExportDeck()}
+              className="min-h-12 rounded-xl bg-slate-900 border border-slate-700 font-bold text-slate-100 disabled:opacity-40 active:scale-95 transition"
+            >
+              Exportar JSON
+            </button>
+            {confirmDelete ? (
+              <button
+                type="button"
+                disabled={menuBusy}
+                onClick={() => void handleDeleteDeck()}
+                className="min-h-12 rounded-xl bg-rose-700 hover:bg-rose-600 font-black text-white disabled:opacity-40 active:scale-95 transition"
+              >
+                Sí, eliminar (las copias regresan a tu colección)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="min-h-12 rounded-xl bg-rose-950/60 border border-rose-500/40 font-bold text-rose-200 active:scale-95 transition"
+              >
+                Eliminar mazo
+              </button>
+            )}
+            {menuMsg && <p className="text-xs text-emerald-300">{menuMsg}</p>}
+            <button
+              type="button"
+              onClick={() => setMenuDeck(null)}
+              className="min-h-11 rounded-xl font-semibold text-slate-400"
+            >
+              Cancelar
+            </button>
           </div>
         </ModalOverlay>
       )}
