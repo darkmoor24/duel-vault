@@ -4,6 +4,7 @@ import { MIN_MAIN_DECK_CARDS } from '../core/types';
 import { AppTopBar } from '../shell/AppTopBar';
 import { DeckStackIcon, PlusIcon } from '../shell/Icons';
 import { DeckEditor } from './DeckEditor';
+import { DECK_IMPORT_EXAMPLE, importDecks, parseDeckImportJson } from './deckImport';
 import { ModalOverlay, errorMessage } from './vaultShared';
 
 interface DecksViewProps {
@@ -78,6 +79,11 @@ export function DecksView({
   const [newName, setNewName] = useState('');
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importMsg, setImportMsg] = useState('');
+  const [importing, setImporting] = useState(false);
 
   const loadDecks = useCallback(async () => {
     setDecks(await listDecksWithSummaries());
@@ -124,6 +130,26 @@ export function DecksView({
     }
   };
 
+  const handleImport = async () => {
+    if (importing) return;
+    setImporting(true);
+    setImportError('');
+    setImportMsg('');
+    try {
+      const result = await importDecks(parseDeckImportJson(importText));
+      setImportMsg(
+        `Se importaron ${result.deckNames.length} mazo(s): ${result.deckNames.join(', ')} (${result.cardCount} cartas en total).`,
+      );
+      setImportText('');
+      await loadDecks();
+      onDataChanged();
+    } catch (err) {
+      setImportError(errorMessage(err, 'No se pudo importar el JSON.'));
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col min-h-0 cyber-arena-bg cyber-hex-mesh w-full overflow-hidden">
       <AppTopBar
@@ -132,6 +158,18 @@ export function DecksView({
         onOpenMenu={onOpenMenu}
         hasAlertDot={hasAlertDot}
         rightSlot={
+          <span className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setImportError('');
+              setImportMsg('');
+              setImportOpen(true);
+            }}
+            className="min-h-10 px-3 py-2 rounded-xl bg-slate-900 border border-cyan-500/40 hover:border-cyan-300 text-cyan-100 text-xs font-bold"
+          >
+            Importar
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -144,6 +182,7 @@ export function DecksView({
             <PlusIcon className="w-3.5 h-3.5" />
             <span>Nuevo mazo</span>
           </button>
+          </span>
         }
       />
 
@@ -248,6 +287,64 @@ export function DecksView({
                 className="min-h-11 py-2 rounded-xl bg-amber-600 disabled:opacity-40 text-white font-bold"
               >
                 {creating ? 'Creando...' : 'Crear'}
+              </button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
+
+      {importOpen && (
+        <ModalOverlay
+          className="bg-slate-950/80 backdrop-blur-sm items-center p-3 sm:p-4"
+          onClose={() => setImportOpen(false)}
+        >
+          <div className="cyber-drawer w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto border border-cyan-400/30 rounded-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-3 text-xs">
+            <h2 className="font-black text-sm text-white">Importar mazos (JSON)</h2>
+            <p className="text-slate-300">
+              Pega el JSON o elige el archivo .json. Las cartas se buscan por nombre o alias;
+              las que no existan se registran sin copias físicas.
+            </p>
+            <textarea
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={DECK_IMPORT_EXAMPLE}
+              aria-label="JSON de mazos a importar"
+              rows={10}
+              className="w-full rounded-xl bg-slate-950 border border-cyan-500/30 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400 font-mono"
+            />
+            <label className="min-h-11 rounded-xl bg-slate-900 border border-slate-700 font-semibold text-slate-200 flex items-center justify-center cursor-pointer">
+              Elegir archivo .json
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void file.text().then(setImportText);
+                }}
+              />
+            </label>
+            {importError && (
+              <p role="alert" className="text-rose-400">
+                {importError}
+              </p>
+            )}
+            {importMsg && <p className="text-emerald-300">{importMsg}</p>}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                className="min-h-11 py-2 rounded-xl bg-slate-900 border border-slate-700 font-semibold text-slate-300"
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                disabled={!importText.trim() || importing}
+                onClick={() => void handleImport()}
+                className="min-h-11 py-2 rounded-xl bg-amber-600 disabled:opacity-40 text-white font-bold"
+              >
+                {importing ? 'Importando...' : 'Importar'}
               </button>
             </div>
           </div>

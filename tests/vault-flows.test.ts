@@ -23,6 +23,7 @@ import {
   upsertCard,
 } from '../src/core/db';
 import { BINDER_LOCATION } from '../src/core/types';
+import { importDecks, parseDeckImportJson } from '../src/vault/deckImport';
 
 async function clearDb(): Promise<void> {
   await resetDbConnectionForTests();
@@ -47,6 +48,32 @@ describe('vault query, movement, and audio helpers', () => {
     expect(summary.totalCopies).toBe(5);
     expect(summary.inBinder).toBe(0);
     expect(summary.inDecks).toEqual([{ deckId: deck.id, deckName: 'Test', count: 5 }]);
+  });
+
+  it('importa mazos desde JSON usando primero las copias de la colección', async () => {
+    await upsertCard({ name: 'Ash Blossom & Joyous Spring', addPhysicalCopies: 3 });
+    const parsed = parseDeckImportJson(
+      JSON.stringify({
+        formato: 'duel-vault-deck',
+        version: 1,
+        copiasFisicas: 'coleccion',
+        mazos: [
+          {
+            nombre: 'Principal',
+            main: [{ nombre: 'Ash Blossom & Joyous Spring', cantidad: 3 }],
+            extra: [{ nombre: 'Salamangreat Raging Phoenix', cantidad: 1 }],
+            side: [{ nombre: 'Nibiru, the Primal Being', cantidad: 2 }],
+          },
+        ],
+      }),
+    );
+    const result = await importDecks(parsed);
+    expect(result).toEqual({ deckNames: ['Principal'], cardCount: 6 });
+    const decks = await listDecksWithSummaries();
+    expect(decks).toHaveLength(1);
+    expect(decks[0]?.presentPhysicalCount).toBe(3);
+    expect(decks[0]?.missingPhysicalCount).toBe(3);
+    expect(() => parseDeckImportJson('{no es json')).toThrow(/JSON válido/);
   });
 
   it('lists cards with locations, media blobs, and moves/removes physical copies safely', async () => {
