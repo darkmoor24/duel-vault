@@ -2,7 +2,7 @@
 // Si falta alguno, el deploy se detiene con un mensaje claro en vez de
 // subir un sitio donde el escaner dice "galeria no instalada".
 // Uso: node scripts/check-deploy-assets.mjs
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -49,6 +49,21 @@ for (const { file, what } of REQUIRED) {
   const ok = existsSync(p) && statSync(p).isFile() && statSync(p).size > 0;
   console.log(`${ok ? 'OK     ' : 'FALTA  '} dist/ml/${file}  (${what})`);
   if (!ok) missing.push({ file, what, how: REQUIRED.find((r) => r.file === file).how });
+}
+
+// El catálogo va partido: el manifiesto lista las partes que deben existir.
+try {
+  const manifest = JSON.parse(readFileSync(join(mlDir, 'card_catalog.json'), 'utf8'));
+  for (const part of manifest.parts ?? []) {
+    const p = join(mlDir, part.file);
+    const ok = existsSync(p) && statSync(p).isFile() && statSync(p).size > 0;
+    console.log(`${ok ? 'OK     ' : 'FALTA  '} dist/ml/${part.file}  (parte del catalogo)`);
+    if (!ok) {
+      missing.push({ file: part.file, what: 'parte del catalogo', how: 'python ml/build_card_catalog.py' });
+    }
+  }
+} catch {
+  // Sin manifiesto legible ya quedó reportado arriba como faltante.
 }
 
 if (missing.length > 0) {

@@ -219,26 +219,58 @@ export function parseCardCatalog(raw: unknown): CardCatalog {
 
 let catalogPromise: Promise<CardCatalog> | null = null;
 
+/** Une el manifiesto v2 con sus partes en el formato v1 que parsea
+ * parseCardCatalog. El catálogo va partido en archivos de ~1.5 MB porque
+ * un solo JSON de 6.2 MB no se puede publicar por el conector (413). */
+export function mergeCatalogParts(manifest: unknown, parts: unknown[]): unknown {
+  if (!isRecord(manifest) || manifest.v !== 2 || !Array.isArray(manifest.parts)) {
+    throw new Error('El catálogo de cartas no tiene un formato válido.');
+  }
+  const cards: unknown[] = [];
+  for (const part of parts) {
+    if (!isRecord(part) || !Array.isArray(part.cards)) {
+      throw new Error('Una parte del catálogo de cartas está incompleta. Vuelve a generarlo.');
+    }
+    cards.push(...part.cards);
+  }
+  return { ...manifest, v: 1, cards };
+}
+
+async function fetchCatalogJson(file: string): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(`${ML_BASE}${file}`);
+  } catch {
+    throw new Error(
+      'No se pudo leer el catálogo de cartas. Revisa que esté instalado.',
+    );
+  }
+  if (!response.ok) {
+    throw new Error(
+      'El catálogo de cartas no está instalado. Genera el catálogo y vuelve a desplegar la app.',
+    );
+  }
+  return response.json();
+}
+
 /** Carga perezosa: solo al abrir el creador. Queda en memoria y en la
  * caché runtime del service worker; nunca se precachea. */
 export function loadCardCatalog(force = false): Promise<CardCatalog> {
   if (force) catalogPromise = null;
   if (!catalogPromise) {
     catalogPromise = (async () => {
-      let response: Response;
-      try {
-        response = await fetch(`${ML_BASE}card_catalog.json`);
-      } catch {
-        throw new Error(
-          'No se pudo leer el catálogo de cartas. Revisa que card_catalog.json esté instalado.',
+      const manifest = await fetchCatalogJson('card_catalog.json');
+      if (isRecord(manifest) && manifest.v === 2 && Array.isArray(manifest.parts)) {
+        const files = manifest.parts.map((part) =>
+          isRecord(part) && typeof part.file === 'string' ? part.file : '',
         );
+        if (files.some((file) => !/^card_catalog_\d+\.json$/.test(file))) {
+          throw new Error('El catálogo de cartas no tiene un formato válido.');
+        }
+        const parts = await Promise.all(files.map((file) => fetchCatalogJson(file)));
+        return parseCardCatalog(mergeCatalogParts(manifest, parts));
       }
-      if (!response.ok) {
-        throw new Error(
-          'El catálogo de cartas no está instalado. Genera card_catalog.json y vuelve a desplegar la app.',
-        );
-      }
-      return parseCardCatalog(await response.json());
+      return parseCardCatalog(manifest);
     })().catch((err: unknown) => {
       catalogPromise = null;
       throw err;

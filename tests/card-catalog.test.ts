@@ -5,6 +5,7 @@ import {
   catalogIdsForSetCodeQuery,
   loadOnlineIllustrationsEnabled,
   matchCatalogCard,
+  mergeCatalogParts,
   parseCardCatalog,
   saveOnlineIllustrationsEnabled,
   searchCatalog,
@@ -130,6 +131,16 @@ describe('catálogo de cartas', () => {
     });
     expect(catalog.byId.get(95169481)).toMatchObject({ level: null, rank: 4 });
     expect(catalog.archetypes).toEqual(['Regenesis']);
+  });
+
+  it('une el manifiesto v2 con sus partes', () => {
+    const { cards, ...manifest } = rawCatalog;
+    const merged = mergeCatalogParts(
+      { ...manifest, v: 2, parts: [{ file: 'card_catalog_0.json', count: 2 }, { file: 'card_catalog_1.json', count: 1 }] },
+      [{ cards: cards.slice(0, 2) }, { cards: cards.slice(2) }],
+    );
+    expect(parseCardCatalog(merged).count).toBe(3);
+    expect(() => mergeCatalogParts({ v: 2, parts: [] }, [{ cards: 'no' }])).toThrow(/parte/);
   });
 
   it('rechaza versión, conteo y filas dañadas', () => {

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Genera public/ml/card_catalog.json para el creador de mazos.
+"""Genera el catálogo para el creador de mazos en public/ml/.
 
 Fuente de cartas: API pública de YGOPRODeck (una descarga) o un volcado
 local con --cardinfo. Nombres en español: public/ml/art_hash_index.json
 (el índice del escáner, por card_id) o ml/dataset/catalog_es.json.
 
-Formato compacto: cabecera con columnas y diccionarios; cada carta es una
-tupla posicional. La ilustración se guarda como image_id y la base de la
-URL viene en la cabecera, para no repetirla 14 mil veces.
+Formato compacto partido: card_catalog.json es un manifiesto pequeño
+(cabecera con columnas, diccionarios y lista de partes) y cada
+card_catalog_N.json trae una parte de las cartas como tuplas
+posicionales. Va partido porque un solo JSON de ~6 MB no se puede
+publicar por el conector de GitHub (413). La ilustración se guarda como
+image_id y la base de la URL viene en la cabecera, para no repetirla
+14 mil veces.
 
 Uso:
     python ml/build_card_catalog.py
@@ -225,12 +229,34 @@ def main() -> int:
 
     payload = json.dumps(catalog, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     out = Path(args.out)
-    write_atomic(out, payload)
+    # Partido en 4: cada parte queda ~1.5 MB, publicable por el conector.
+    cards = catalog.pop("cards")
+    part_count = 4
+    chunk = (len(cards) + part_count - 1) // part_count
+    parts = []
+    total_bytes = 0
+    for index in range(part_count):
+        part_cards = cards[index * chunk : (index + 1) * chunk]
+        if not part_cards:
+            continue
+        part_name = f"card_catalog_{index}.json"
+        part_payload = json.dumps(
+            {"cards": part_cards}, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        write_atomic(out.parent / part_name, part_payload)
+        parts.append({"file": part_name, "count": len(part_cards)})
+        total_bytes += len(part_payload)
+    manifest = {**catalog, "v": 2, "parts": parts}
+    manifest_payload = json.dumps(
+        manifest, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    write_atomic(out, manifest_payload)
+    total_bytes += len(manifest_payload)
 
-    with_es = sum(1 for row in catalog["cards"] if row[2])
-    print(f"{catalog['count']} cartas -> {out}")
+    with_es = sum(1 for row in cards if row[2])
+    print(f"{catalog['count']} cartas -> {out} + {len(parts)} partes")
     print(f"Nombre en español: {with_es}/{catalog['count']}")
-    print(f"Tamaño: {len(payload)} bytes ({len(gzip.compress(payload))} gzip aprox.)")
+    print(f"Tamaño total: {total_bytes} bytes ({len(gzip.compress(payload))} gzip aprox.)")
     return 0
 
 

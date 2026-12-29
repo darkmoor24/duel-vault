@@ -15,7 +15,7 @@ escáner lo dice con un mensaje claro y sigue en modo solo-hash.
 | `art_hash_index.json` | Generado en local con `ml/build_art_hashes.py` | `[{image_id, card_id, name}]`, mismo orden que el `.bin` |
 | `ort-wasm-simd*.wasm` / `.mjs` | Copiados con `npm run setup:ml` (`scripts/copy-ml-assets.mjs`) | Backend WASM de onnxruntime-web |
 | `set_codes.json` | Generado con `ml/build_set_codes.py` | Búsqueda por código de carta |
-| `card_catalog.json` | Generado con `ml/build_card_catalog.py` | Catálogo completo del creador de mazos; carga perezosa, no precache |
+| `card_catalog.json` + `card_catalog_N.json` | Generado con `ml/build_card_catalog.py` | Catálogo completo del creador de mazos, partido en 4; carga perezosa, no precache |
 
 ## Corrección importante: el modelo latino NO es `latin_PP-OCRv4_rec`
 
@@ -83,7 +83,10 @@ python ml/build_card_catalog.py
 Descarga los datos de cartas una vez y toma los nombres en español de
 `public/ml/art_hash_index.json` si existe; si no, de
 `ml/dataset/catalog_es.json`. El resultado queda en
-`public/ml/card_catalog.json`, es local y no se sube al repo. La app lo
+`public/ml/card_catalog.json` (manifiesto) y `card_catalog_0.json` a
+`card_catalog_3.json` (partes de ~1.5 MB, porque un solo JSON de ~6 MB
+no se puede publicar por el conector), son locales y no se suben al
+repo. La app los
 carga solo al abrir **Crear con catálogo** y lo guarda en caché runtime.
 Las ilustraciones en línea son opcionales: solo se piden las que se ven
 o están en mazos, nunca todo el catálogo.
