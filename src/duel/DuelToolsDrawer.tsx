@@ -7,10 +7,12 @@ import type { DuelAudioSettings, DuelSessionState } from '../core/types';
 import {
   DAMAGE_VFX_OPTIONS,
   DUEL_BACKGROUNDS,
+  DUEL_BACKGROUND_TONES,
   HEAL_VFX_OPTIONS,
   formatTimerClock,
   type DamageVfxId,
   type DuelBackgroundId,
+  type DuelBackgroundToneId,
   type HealVfxId,
 } from './duelUi';
 import { CombatVfxOverlay } from './CombatVfxOverlay';
@@ -130,6 +132,8 @@ export interface DuelToolsDrawerProps {
   onChangeDockIconRotation: (deg: 0 | 90 | 180 | 270) => void;
   background: DuelBackgroundId;
   onChangeBackground: (bg: DuelBackgroundId) => void;
+  backgroundTone: DuelBackgroundToneId;
+  onChangeBackgroundTone: (tone: DuelBackgroundToneId) => void;
   damageVfx: DamageVfxId;
   onChangeDamageVfx: (vfx: DamageVfxId) => void;
   healVfx: HealVfxId;
@@ -159,6 +163,8 @@ export function DuelToolsDrawer({
   onChangeDockIconRotation,
   background,
   onChangeBackground,
+  backgroundTone,
+  onChangeBackgroundTone,
   damageVfx,
   onChangeDamageVfx,
   healVfx,
@@ -305,6 +311,29 @@ export function DuelToolsDrawer({
                         }`}
                       >
                         {bg.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] font-bold text-slate-300 mt-1">Tonalidad</p>
+              <div className="grid grid-cols-5 gap-2">
+                {DUEL_BACKGROUND_TONES.map((tone) => {
+                  const active = backgroundTone === tone.id;
+                  return (
+                    <button
+                      key={tone.id}
+                      type="button"
+                      onClick={() => onChangeBackgroundTone(tone.id)}
+                      className={`min-h-[48px] rounded-xl border p-1.5 flex flex-col items-center justify-center gap-1 active:scale-95 transition ${
+                        active
+                          ? 'border-amber-400/80 ring-1 ring-amber-400/50'
+                          : 'border-zinc-800 hover:border-zinc-600'
+                      }`}
+                    >
+                      <span className={`w-full h-5 rounded-md border border-zinc-700/70 bg-zinc-900 ${tone.className}`} />
+                      <span className={`text-[11px] font-bold ${active ? 'text-amber-200' : 'text-slate-300'}`}>
+                        {tone.label}
                       </span>
                     </button>
                   );

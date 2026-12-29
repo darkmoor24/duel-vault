@@ -9,6 +9,23 @@ export interface CombatVfxState {
 
 export type QuarterTurn = 0 | 90 | 180 | 270;
 export type DuelBackgroundId = 'hex' | 'grid' | 'carbon';
+export type DuelBackgroundToneId = 'oscuro' | 'grafito' | 'azulado' | 'calido' | 'claro';
+
+export const DUEL_BACKGROUND_TONES: ReadonlyArray<{
+  id: DuelBackgroundToneId;
+  label: string;
+  className: string;
+}> = [
+  { id: 'oscuro', label: 'Oscuro', className: 'arena-tone-oscuro' },
+  { id: 'grafito', label: 'Grafito', className: 'arena-tone-grafito' },
+  { id: 'azulado', label: 'Azulado', className: 'arena-tone-azulado' },
+  { id: 'calido', label: 'Cálido', className: 'arena-tone-calido' },
+  { id: 'claro', label: 'Claro', className: 'arena-tone-claro' },
+];
+
+export function getDuelBackgroundToneClass(id: DuelBackgroundToneId): string {
+  return DUEL_BACKGROUND_TONES.find((tone) => tone.id === id)?.className ?? 'arena-tone-oscuro';
+}
 
 export const DUEL_BACKGROUNDS: ReadonlyArray<{
   id: DuelBackgroundId;
@@ -27,11 +44,11 @@ export function getDuelBackgroundClass(id: DuelBackgroundId): string {
 /**
  * Variantes de VFX de cambio de LP elegibles en la galería del panel.
  * Son subconjuntos de las capas que ya dibuja CombatVfxOverlay (rayo,
- * onda, fragmentos, anillos, haces, cruces), no efectos nuevos.
+ * onda, desgaste progresivo, anillos, haces, cruces), no efectos nuevos.
  * 'off' deja solo el número flotante. Reducir a la mitad sigue la
  * variante de daño (corazón en storm/impact).
  */
-export type DamageVfxId = 'storm' | 'impact' | 'flash' | 'off';
+export type DamageVfxId = 'storm' | 'impact' | 'fire' | 'ice' | 'poison' | 'shadow' | 'flash' | 'off';
 export type HealVfxId = 'aura' | 'rings' | 'crosses' | 'off';
 
 export const DAMAGE_VFX_OPTIONS: ReadonlyArray<{
@@ -39,15 +56,19 @@ export const DAMAGE_VFX_OPTIONS: ReadonlyArray<{
   label: string;
   description: string;
 }> = [
-  { id: 'storm', label: 'Relámpago', description: 'Rayo, onda, fragmentos y grietas' },
-  { id: 'impact', label: 'Impacto', description: 'Onda, fragmentos y grietas' },
+  { id: 'storm', label: 'Relámpago', description: 'Rayo, onda y desgaste progresivo' },
+  { id: 'impact', label: 'Impacto', description: 'Onda y desgaste progresivo' },
+  { id: 'fire', label: 'Fuego', description: 'Llamas y brasas ascendentes' },
+  { id: 'ice', label: 'Hielo', description: 'Escarcha y cristales fríos' },
+  { id: 'poison', label: 'Veneno', description: 'Burbujas y goteo tóxico' },
+  { id: 'shadow', label: 'Oscuridad', description: 'Vórtice oscuro giratorio' },
   { id: 'flash', label: 'Destello', description: 'Solo el destello de impacto' },
   { id: 'off', label: 'Sin efecto', description: 'Solo el número de daño' },
 ];
 
 /** Solo Relámpago e Impacto sacuden el panel; Destello y Sin efecto no. */
 export function damageVfxShakes(id: DamageVfxId): boolean {
-  return id === 'storm' || id === 'impact';
+  return id !== 'flash' && id !== 'off';
 }
 
 export const HEAL_VFX_OPTIONS: ReadonlyArray<{
@@ -67,6 +88,7 @@ export interface DuelLayoutPrefs {
   dockPosition: 'top' | 'bottom';
   dockIconRotation: QuarterTurn;
   background: DuelBackgroundId;
+  backgroundTone: DuelBackgroundToneId;
   damageVfx: DamageVfxId;
   healVfx: HealVfxId;
 }
@@ -102,6 +124,7 @@ export const DEFAULT_DUEL_LAYOUT: DuelLayoutPrefs = {
   dockPosition: 'bottom',
   dockIconRotation: 0,
   background: 'hex',
+  backgroundTone: 'oscuro',
   damageVfx: 'storm',
   healVfx: 'aura',
 };
@@ -114,8 +137,14 @@ function toBackgroundId(val: unknown): DuelBackgroundId {
   return val === 'grid' || val === 'carbon' ? val : 'hex';
 }
 
+function toBackgroundToneId(val: unknown): DuelBackgroundToneId {
+  return val === 'grafito' || val === 'azulado' || val === 'calido' || val === 'claro'
+    ? val
+    : 'oscuro';
+}
+
 function toDamageVfxId(val: unknown): DamageVfxId {
-  return val === 'impact' || val === 'flash' || val === 'off' ? val : 'storm';
+  return val === 'impact' || val === 'fire' || val === 'ice' || val === 'poison' || val === 'shadow' || val === 'flash' || val === 'off' ? val : 'storm';
 }
 
 function toHealVfxId(val: unknown): HealVfxId {
@@ -131,6 +160,7 @@ export function loadDuelLayout(): DuelLayoutPrefs {
       pos?: unknown;
       ir?: unknown;
       bg?: unknown;
+      bgt?: unknown;
       dvfx?: unknown;
       hvfx?: unknown;
     };
@@ -139,6 +169,7 @@ export function loadDuelLayout(): DuelLayoutPrefs {
     const pos = parsed.pos === 'top' ? 'top' : 'bottom';
     const ir = toQuarterTurn(parsed.ir);
     const background = toBackgroundId(parsed.bg);
+    const backgroundTone = toBackgroundToneId(parsed.bgt);
     // Prefs guardadas antes de la galería no traen dvfx/hvfx: caen al completo.
     const damageVfx = toDamageVfxId(parsed.dvfx);
     const healVfx = toHealVfxId(parsed.hvfx);
@@ -147,6 +178,7 @@ export function loadDuelLayout(): DuelLayoutPrefs {
       dockPosition: pos,
       dockIconRotation: ir,
       background,
+      backgroundTone,
       damageVfx,
       healVfx,
     };
@@ -164,6 +196,7 @@ export function saveDuelLayout(layout: DuelLayoutPrefs): void {
         pos: layout.dockPosition,
         ir: layout.dockIconRotation,
         bg: layout.background,
+        bgt: layout.backgroundTone,
         dvfx: layout.damageVfx,
         hvfx: layout.healVfx,
       }),
@@ -228,15 +261,6 @@ export interface CounterSparkState {
 export const RECENT_NICKNAMES_KEY = 'duel-vault-recent-nicknames-v1';
 export const RANDOM_CALLSIGNS = ['Kaelen', 'Lyra', 'Orion', 'Vex', 'Nyx', 'Solaris', 'Draco', 'Astra'];
 export const COUNTER_PRESETS = ['Contador', 'Hechizo', 'Carga', 'Energía'];
-
-export const SHARD_LAYOUTS = [
-  { top: '26%', left: '28%', x: '-14px', rot: '-68deg', delay: '0ms', size: 10 },
-  { top: '34%', left: '48%', x: '10px', rot: '75deg', delay: '45ms', size: 12 },
-  { top: '42%', left: '66%', x: '18px', rot: '54deg', delay: '25ms', size: 9 },
-  { top: '48%', left: '36%', x: '-8px', rot: '-92deg', delay: '70ms', size: 11 },
-  { top: '52%', left: '56%', x: '14px', rot: '88deg', delay: '95ms', size: 8 },
-  { top: '38%', left: '22%', x: '-18px', rot: '-52deg', delay: '110ms', size: 10 },
-];
 
 export const CROSS_LAYOUTS = [
   { left: '20%', bottom: '20%', delay: '0ms', size: 'w-5 h-5' },

@@ -71,7 +71,7 @@ export function DuelPhaseBar({
             onClick={onStartOrFinishDuel}
             aria-label={duelActive ? 'Finalizar duelo' : 'Iniciar duelo'}
             title={duelActive ? `Finalizar duelo · Turno ${session.turn.number} · ${fullPhase}` : 'Iniciar duelo'}
-            className={`w-[78px] h-[78px] sm:w-[88px] sm:h-[88px] ${
+            className={`w-24 h-24 sm:w-28 sm:h-28 ${
               isLandscapeLayout ? '-mx-4' : '-my-4'
             } relative z-30 rounded-full border-2 bg-zinc-950 shadow-[0_0_24px_rgba(0,0,0,0.85)] flex flex-col items-center justify-center leading-tight shrink-0 active:scale-95 transition ${
               duelActive
@@ -81,17 +81,17 @@ export function DuelPhaseBar({
           >
             {duelActive ? (
               <>
-                <span className="text-base sm:text-lg font-black text-white tabular-nums">
+                <span className="text-2xl sm:text-3xl font-black text-white tabular-nums">
                   T{session.turn.number}
                 </span>
-                <span className="text-[11px] font-bold text-amber-300 text-center px-1 leading-none mt-0.5">
+                <span className="text-sm sm:text-base font-bold text-amber-300 text-center px-1 leading-none mt-0.5">
                   {session.turn.activePlayer === 0 ? 'J1' : 'J2'}
                 </span>
               </>
             ) : (
               <>
-                <SwordsIcon className="w-6 h-6 text-amber-300" />
-                <span className="text-[10px] font-black tracking-wider uppercase text-amber-200 mt-0.5">
+                <SwordsIcon className="w-8 h-8 text-amber-300" />
+                <span className="text-xs sm:text-sm font-black tracking-wider uppercase text-amber-200 mt-0.5">
                   Iniciar
                 </span>
               </>
@@ -140,10 +140,10 @@ export function DuelPhaseBar({
           onClick={onAdvancePhase}
           aria-label="Siguiente fase"
           title="Siguiente fase"
-          className="min-h-[44px] px-4 py-2.5 rounded-full bg-zinc-900 border border-zinc-600 hover:bg-zinc-800 disabled:opacity-35 text-slate-100 text-xs font-black tracking-wide flex items-center gap-1.5 shrink-0 active:scale-95 transition"
+          className="min-h-[56px] px-6 py-3.5 rounded-full bg-zinc-900 border border-zinc-600 hover:bg-zinc-800 disabled:opacity-35 text-slate-100 text-base sm:text-lg font-black tracking-wide flex items-center gap-2 shrink-0 active:scale-95 transition"
         >
           <span>Siguiente fase</span>
-          <ChevronRightIcon className="w-4 h-4 text-amber-300" />
+          <ChevronRightIcon className="w-6 h-6 text-amber-300" />
         </button>
       </div>
     </div>

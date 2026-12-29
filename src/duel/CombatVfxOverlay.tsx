@@ -1,7 +1,6 @@
 import type React from 'react';
 import {
   CROSS_LAYOUTS,
-  SHARD_LAYOUTS,
   type CombatVfxState,
   type DamageVfxId,
   type HealVfxId,
@@ -69,131 +68,130 @@ const BOLT_TWIG_PATH =
   'M156 14 L172 22 L184 34 M128 54 L138 42 L150 38 M118 68 L134 64 L152 72 M58 84 L40 82 L24 92 M86 52 L80 38 L66 30 M113 80 L102 94 L94 112';
 
 /**
- * Persistent 3D Shattered Glass Frame modeled on translucent beveled glass shards
- * jutting inward from panel borders while keeping the center LP readout unobstructed.
- * Scales progressively across damageSeverity 1 (<=6000), 2 (<=4000), 3 (<=2000 critical).
+ * Desgaste progresivo del panel: escamas de pintura que se despegan de
+ * los bordes conforme bajan los LP (1: <8000, 2: <5000, 3: <=2000).
+ * Animación lenta de despegue, sin cristal roto y sin tapar el centro.
  */
-export function PersistentDamageCracks({
+const WEAR_FLAKES: ReadonlyArray<{
+  points: string;
+  severity: 1 | 2 | 3;
+  delay: string;
+  x: string;
+  y: string;
+  rot: string;
+}> = [
+  { points: '0,0 26,0 18,7 8,10 0,6', severity: 1, delay: '0s', x: '1px', y: '1px', rot: '1.5deg' },
+  { points: '200,120 174,120 182,113 192,110 200,114', severity: 1, delay: '0.7s', x: '-1px', y: '-1px', rot: '-1.5deg' },
+  { points: '0,34 9,38 6,48 0,50', severity: 1, delay: '1.3s', x: '1px', y: '0px', rot: '2deg' },
+  { points: '200,0 174,0 182,7 192,10 200,6', severity: 2, delay: '0.4s', x: '-1px', y: '1px', rot: '-2deg' },
+  { points: '0,120 26,120 18,113 8,110 0,114', severity: 2, delay: '1s', x: '1px', y: '-1px', rot: '1.5deg' },
+  { points: '200,70 191,74 194,84 200,86', severity: 2, delay: '1.6s', x: '-1px', y: '0px', rot: '-2deg' },
+  { points: '52,0 78,0 70,6 58,8', severity: 2, delay: '0.9s', x: '0px', y: '1px', rot: '1deg' },
+  { points: '122,120 148,120 140,114 128,112', severity: 2, delay: '1.9s', x: '0px', y: '-1px', rot: '-1deg' },
+  { points: '84,0 116,0 106,9 92,10', severity: 3, delay: '0.2s', x: '0px', y: '1.5px', rot: '2deg' },
+  { points: '84,120 116,120 106,111 92,110', severity: 3, delay: '1.1s', x: '0px', y: '-1.5px', rot: '-2deg' },
+  { points: '0,58 11,62 8,74 0,76', severity: 3, delay: '0.6s', x: '1.5px', y: '0px', rot: '2.5deg' },
+  { points: '200,44 189,48 192,60 200,62', severity: 3, delay: '1.5s', x: '-1.5px', y: '0px', rot: '-2.5deg' },
+];
+
+export function PersistentWearOverlay({
   idx,
-  damageSeverity,
+  wearSeverity,
 }: {
   idx: 0 | 1;
-  damageSeverity: 0 | 1 | 2 | 3;
+  wearSeverity: 0 | 1 | 2 | 3;
 }) {
-  if (damageSeverity === 0) return null;
-  const isCritical = damageSeverity === 3;
-  const edgeTint = isCritical ? '#fda4af' : '#67e8f9';
-  const rimGlow = isCritical ? '#f43f5e' : '#38bdf8';
-  const shardA = `url(#glassShardA-${idx})`;
-  const shardB = `url(#glassShardB-${idx})`;
-  const bevel = `url(#glassBevel-${idx})`;
-  const shadow = `url(#glassShadow-${idx})`;
-  const rimGlowFilter = `url(#glassRimGlow-${idx})`;
-
+  if (wearSeverity === 0) return null;
+  const isCritical = wearSeverity === 3;
   return (
     <svg
       viewBox="0 0 200 120"
       preserveAspectRatio="none"
-      data-severity={damageSeverity}
-      className={`pointer-events-none absolute inset-0 w-full h-full damage-cracks-svg ${
-        isCritical ? 'animate-fissure-critical' : ''
-      }`}
+      data-severity={wearSeverity}
+      className="wear-overlay pointer-events-none absolute inset-0 w-full h-full"
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id={`glassShardA-${idx}`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.34" />
-          <stop offset="42%" stopColor={edgeTint} stopOpacity="0.16" />
-          <stop offset="100%" stopColor="#020617" stopOpacity="0.04" />
+        <linearGradient id={`wearPaint-${idx}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={isCritical ? '#7f1d1d' : '#334155'} stopOpacity="0.95" />
+          <stop offset="55%" stopColor={isCritical ? '#b45309' : '#64748b'} stopOpacity="0.85" />
+          <stop offset="100%" stopColor="#0f172a" stopOpacity="0.9" />
         </linearGradient>
-        <linearGradient id={`glassShardB-${idx}`} x1="100%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor={edgeTint} stopOpacity="0.28" />
-          <stop offset="50%" stopColor="#ffffff" stopOpacity="0.1" />
-          <stop offset="100%" stopColor="#020617" stopOpacity="0.02" />
-        </linearGradient>
-        <linearGradient id={`glassBevel-${idx}`} x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.92" />
-          <stop offset="50%" stopColor={edgeTint} stopOpacity="0.82" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.45" />
-        </linearGradient>
-        <filter id={`glassShadow-${idx}`} x="-10%" y="-10%" width="120%" height="120%">
-          <feDropShadow dx="1" dy="1.4" stdDeviation="1.1" floodColor="#020617" floodOpacity="0.78" />
-        </filter>
-        <filter id={`glassRimGlow-${idx}`} x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="1.6" />
-        </filter>
       </defs>
-
-      {/* Stage 1: Top-Left & Bottom-Right 3D Glass Shards + Fine Stress Cracks */}
-      <g filter={shadow}>
-        {/* Top-left shards */}
-        <polygon points="0,0 42,0 24,22 0,14" fill={shardA} stroke={bevel} strokeWidth="1.2" strokeLinejoin="bevel" />
-        <polygon points="0,12 28,24 14,46 0,38" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
-        <polygon points="28,0 58,0 44,18 24,14" fill={shardB} stroke={edgeTint} strokeOpacity="0.65" strokeWidth="0.8" />
-        {/* Bottom-right shards */}
-        <polygon points="200,120 156,120 176,96 200,104" fill={shardA} stroke={bevel} strokeWidth="1.2" strokeLinejoin="bevel" />
-        <polygon points="200,106 172,94 188,72 200,80" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
-      </g>
-      {/* Delicate hairline glass fractures */}
-      <g fill="none" stroke="#ffffff" strokeOpacity="0.65" strokeLinecap="round">
-        <path d="M24 22 L46 34 M14 46 L26 56 M44 18 L54 28 M176 96 L154 84 M188 72 L176 62" strokeWidth="0.6" />
-        <path d="M12 18 Q20 15 26 20 M186 100 Q178 102 172 95" stroke={edgeTint} strokeWidth="0.7" />
-      </g>
-
-      {/* Stage 2: Top-Right, Bottom-Left & Side Perimeter Shards */}
-      {damageSeverity >= 2 && (
-        <>
-          <g filter={shadow}>
-            {/* Top-right shards */}
-            <polygon points="200,0 154,0 174,24 200,16" fill={shardA} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="200,16 172,26 186,52 200,44" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
-            {/* Bottom-left shards */}
-            <polygon points="0,120 46,120 26,96 0,104" fill={shardA} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="0,104 28,94 14,68 0,76" fill={shardB} stroke={bevel} strokeWidth="1.05" strokeLinejoin="bevel" />
-            {/* Mid-side glass wedges */}
-            <polygon points="0,42 22,54 4,66" fill={shardA} stroke={bevel} strokeWidth="0.95" />
-            <polygon points="200,48 176,60 196,74" fill={shardA} stroke={bevel} strokeWidth="0.95" />
-          </g>
-          <g fill="none" stroke="#ffffff" strokeOpacity="0.6" strokeLinecap="round">
-            <path d="M174 24 L152 34 M26 96 L48 86 M22 54 L36 58 M176 60 L162 56" strokeWidth="0.6" />
-          </g>
-        </>
-      )}
-
-      {/* Stage 3: Dense Top/Bottom Center Teeth + Glowing Critical Refraction Edges */}
-      {isCritical && (
-        <>
-          <g filter={shadow}>
-            {/* Top jagged glass teeth */}
-            <polygon points="56,0 84,0 74,24 62,14" fill={shardA} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="84,0 116,0 98,28 88,16" fill={shardB} stroke={bevel} strokeWidth="1.3" strokeLinejoin="bevel" />
-            <polygon points="118,0 152,0 134,22 122,12" fill={shardA} stroke={bevel} strokeWidth="1.15" strokeLinejoin="bevel" />
-            {/* Bottom jagged glass teeth */}
-            <polygon points="48,120 78,120 66,94 54,106" fill={shardB} stroke={bevel} strokeWidth="1.25" strokeLinejoin="bevel" />
-            <polygon points="80,120 118,120 102,90 88,104" fill={shardA} stroke={bevel} strokeWidth="1.35" strokeLinejoin="bevel" />
-            <polygon points="120,120 156,120 138,94 126,108" fill={shardB} stroke={bevel} strokeWidth="1.2" strokeLinejoin="bevel" />
-          </g>
-          {/* Glowing crimson rim refraction along broken glass teeth */}
-          <g
-            fill="none"
-            stroke={rimGlow}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="bevel"
-            filter={rimGlowFilter}
-            opacity="0.88"
-          >
-            <path d="M0 14 L24 22 L42 0 M74 24 L98 28 L134 22 L174 24 M0 104 L26 96 L66 94 L102 90 L138 94 L176 96 L200 104" />
-          </g>
-        </>
-      )}
+      {WEAR_FLAKES.filter((flake) => flake.severity <= wearSeverity).map((flake, i) => (
+        <polygon
+          key={i}
+          points={flake.points}
+          fill={`url(#wearPaint-${idx})`}
+          stroke={isCritical ? '#f59e0b' : '#94a3b8'}
+          strokeOpacity="0.55"
+          strokeWidth="0.8"
+          strokeLinejoin="round"
+          className="wear-flake"
+          style={
+            {
+              animationDelay: flake.delay,
+              '--wear-x': flake.x,
+              '--wear-y': flake.y,
+              '--wear-rot': flake.rot,
+            } as React.CSSProperties
+          }
+        />
+      ))}
     </svg>
+  );
+}
+
+/** Partículas elementales elegibles en la galería de daño. */
+const ELEMENT_PARTICLES = [
+  { left: '18%', bottom: '14%', delay: '0ms', size: '14px' },
+  { left: '32%', bottom: '8%', delay: '90ms', size: '20px' },
+  { left: '47%', bottom: '16%', delay: '40ms', size: '12px' },
+  { left: '61%', bottom: '9%', delay: '140ms', size: '22px' },
+  { left: '74%', bottom: '15%', delay: '70ms', size: '15px' },
+  { left: '84%', bottom: '10%', delay: '180ms', size: '11px' },
+] as const;
+
+function DamageElementLayer({ variant }: { variant: DamageVfxId }) {
+  if (variant === 'shadow') {
+    return (
+      <>
+        <div className="absolute left-1/2 top-1/2 w-44 h-44 rounded-full border-[10px] border-violet-500/50 border-t-transparent border-b-transparent shadow-[0_0_36px_rgba(139,92,246,0.8)] animate-shadow-vortex" />
+        <div className="absolute left-1/2 top-1/2 w-28 h-28 rounded-full border-[7px] border-fuchsia-400/50 border-l-transparent border-r-transparent animate-shadow-vortex" />
+      </>
+    );
+  }
+  if (variant !== 'fire' && variant !== 'ice' && variant !== 'poison') return null;
+  const tone =
+    variant === 'fire'
+      ? 'bg-gradient-to-t from-red-600 via-orange-400 to-amber-200 rounded-[60%_40%_55%_45%] animate-ember-rise drop-shadow-[0_0_10px_rgba(249,115,22,0.95)]'
+      : variant === 'ice'
+        ? 'bg-cyan-100/90 rotate-45 animate-frost-pulse drop-shadow-[0_0_10px_rgba(103,232,249,0.95)]'
+        : 'bg-emerald-400/80 rounded-full border border-lime-200/80 animate-bubble-rise drop-shadow-[0_0_10px_rgba(52,211,153,0.9)]';
+  return (
+    <>
+      {ELEMENT_PARTICLES.map((particle, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          className={`vfx-particle ${tone}`}
+          style={
+            {
+              '--vfx-left': particle.left,
+              '--vfx-bottom': particle.bottom,
+              '--vfx-delay': particle.delay,
+              '--vfx-size': particle.size,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </>
   );
 }
 
 /**
  * Transient Combat VFX Overlay:
- * - damage: multi-pass electric lightning strike + radial crater shockwave + shards
+ * - damage: multi-pass electric lightning strike + radial crater shockwave
  * - halve: splitting & dripping crimson broken heart + droplets
  * - heal: 3D perspective expanding emerald-gold aura rings + light pillars + specular crosses
  *
@@ -280,27 +278,8 @@ export function CombatVfxOverlay({
           </g>
         </svg>
         )}
+        <DamageElementLayer variant={damageVfx} />
 
-        {SHARD_LAYOUTS.map((shard, sIdx) => (
-          <svg
-            key={sIdx}
-            viewBox="0 0 16 16"
-            style={
-              {
-                '--shard-top': shard.top,
-                '--shard-left': shard.left,
-                '--shard-size': `${shard.size}px`,
-                '--shard-delay': shard.delay,
-                '--shard-x': shard.x,
-                '--shard-rot': shard.rot,
-              } as React.CSSProperties
-            }
-            className="vfx-shard absolute opacity-0 animate-shard-fall drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
-            aria-hidden="true"
-          >
-            <polygon points="2,1 14,4 11,14 3,11" fill="#e2e8f0" stroke="#475569" strokeWidth="1" />
-          </svg>
-        ))}
           </>
         )}
 

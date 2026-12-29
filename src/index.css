@@ -373,61 +373,6 @@ button,
   animation: lightning-afterglow 0.95s ease-out both;
 }
 
-@keyframes crack-spread {
-  0% {
-    stroke-dashoffset: 240;
-    opacity: 0;
-  }
-  18% {
-    opacity: 1;
-  }
-  100% {
-    stroke-dashoffset: 0;
-    opacity: 0.92;
-  }
-}
-
-.animate-crack-spread {
-  stroke-dasharray: 240;
-  animation: crack-spread 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes fissure-critical-glow {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 0.95;
-  }
-}
-
-.animate-fissure-critical {
-  filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.7));
-  animation: fissure-critical-glow 1.9s ease-in-out infinite;
-}
-
-@keyframes shard-fall {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) rotate(0deg) scale(0.8);
-  }
-  16% {
-    opacity: 0.95;
-    transform: translate3d(var(--shard-x, 4px), 8px, 0) rotate(calc(var(--shard-rot, 60deg) * 0.25))
-      scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(calc(var(--shard-x, 4px) * 2.2), 86px, 0)
-      rotate(var(--shard-rot, 60deg)) scale(0.65);
-  }
-}
-
-.animate-shard-fall {
-  animation: shard-fall 0.95s cubic-bezier(0.32, 0, 0.67, 0.65) both;
-}
-
 @keyframes float-damage {
   0% {
     opacity: 0;
@@ -784,16 +729,6 @@ button,
   );
 }
 
-.damage-cracks-svg[data-severity='1'] {
-  opacity: 0.58;
-}
-.damage-cracks-svg[data-severity='2'] {
-  opacity: 0.8;
-}
-.damage-cracks-svg[data-severity='3'] {
-  opacity: 0.96;
-}
-
 .heal-vfx-stage {
   perspective: 560px;
 }
@@ -1022,7 +957,6 @@ button,
   .animate-arena-shake,
   .animate-edge-shimmer,
   .animate-bracket-breath,
-  .animate-fissure-critical,
   .critical-lp {
     animation: none;
   }
@@ -1067,17 +1001,6 @@ button,
 /* Replaces the former inline borderColor `${barColor}66` (hex + 40% alpha). */
 .lp-modal-readout {
   border-color: color-mix(in srgb, var(--p-color) 40%, transparent);
-}
-
-/* --- Área duel: CombatVfxOverlay.tsx (damage shards) --------------------- */
-/* --shard-top/--shard-left/--shard-size/--shard-delay come from SHARD_LAYOUTS;
-   --shard-x/--shard-rot are already consumed by the shard-fall keyframes. */
-.vfx-shard {
-  top: var(--shard-top);
-  left: var(--shard-left);
-  width: var(--shard-size);
-  height: var(--shard-size);
-  animation-delay: var(--shard-delay);
 }
 
 /* --- Área duel: CombatVfxOverlay.tsx (heal beams) ------------------------ */
@@ -1163,4 +1086,70 @@ button,
 .scanner-corner {
   left: var(--corner-x);
   top: var(--corner-y);
+}
+
+/* Tonalidad del fondo de la arena: velo suave sobre los paneles. */
+.arena-tone-overlay {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  mix-blend-mode: soft-light;
+}
+.arena-tone-oscuro { background: transparent; }
+.arena-tone-grafito { background: rgba(148, 163, 184, 0.55); }
+.arena-tone-azulado { background: rgba(56, 132, 255, 0.5); }
+.arena-tone-calido { background: rgba(245, 158, 11, 0.42); }
+.arena-tone-claro { background: rgba(241, 245, 249, 0.72); }
+
+/* Desgaste progresivo: escamas que se despegan del borde del panel.
+   Solo transform/opacity, lento, para no castigar la batería. */
+.wear-flake {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wear-peel 4.6s ease-in-out infinite alternate;
+}
+@keyframes wear-peel {
+  0% { transform: translate(0, 0) rotate(0deg); opacity: 0.82; }
+  100% { transform: translate(var(--wear-x, 1px), var(--wear-y, 1px)) rotate(var(--wear-rot, 1.5deg)); opacity: 1; }
+}
+.wear-overlay[data-severity='1'] { opacity: 0.55; }
+.wear-overlay[data-severity='2'] { opacity: 0.8; }
+.wear-overlay[data-severity='3'] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .wear-flake { animation: none; }
+}
+
+/* Efectos elementales de daño: partículas con transform/opacity. */
+.vfx-particle {
+  position: absolute;
+  left: var(--vfx-left);
+  bottom: var(--vfx-bottom);
+  width: var(--vfx-size);
+  height: var(--vfx-size);
+  animation-delay: var(--vfx-delay);
+}
+.animate-ember-rise { animation: ember-rise 0.95s ease-out both; }
+@keyframes ember-rise {
+  0% { opacity: 0; transform: translateY(10px) scale(0.6); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-72px) scale(1.25) rotate(24deg); }
+}
+.animate-bubble-rise { animation: bubble-rise 1.05s ease-out both; }
+@keyframes bubble-rise {
+  0% { opacity: 0; transform: translateY(8px) scale(0.5); }
+  30% { opacity: 0.95; }
+  100% { opacity: 0; transform: translateY(-58px) scale(1.15); }
+}
+.animate-frost-pulse { animation: frost-pulse 0.9s ease-out both; }
+@keyframes frost-pulse {
+  0% { opacity: 0; transform: scale(0.55) rotate(-8deg); }
+  35% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.2) rotate(10deg); }
+}
+.animate-shadow-vortex { animation: shadow-vortex 1s ease-out both; }
+@keyframes shadow-vortex {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.45) rotate(0deg); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.35) rotate(160deg); }
 }

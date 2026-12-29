@@ -36,6 +36,7 @@ import {
   computeDuelSummary,
   damageVfxShakes,
   getDuelBackgroundClass,
+  getDuelBackgroundToneClass,
   initialStartFlow,
   rollDicePair,
   rollFairCoin,
@@ -885,6 +886,7 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
         layout.background,
       )} overflow-hidden safe-pt safe-pb safe-pl safe-pr`}
     >
+      <div className={`arena-tone-overlay ${getDuelBackgroundToneClass(layout.backgroundTone)}`} aria-hidden="true" />
       {/* Floating Offcanvas Menu Trigger (Always fixed at top-left, 44px touch target) */}
       <button
         id="duel-menu-btn"
@@ -1132,6 +1134,8 @@ export function DuelPanel({ onOpenMenu, hasSettingsAlert = false }: DuelPanelPro
           }
           background={layout.background}
           onChangeBackground={(background) => updateLayout({ ...layout, background })}
+          backgroundTone={layout.backgroundTone}
+          onChangeBackgroundTone={(backgroundTone) => updateLayout({ ...layout, backgroundTone })}
           damageVfx={layout.damageVfx}
           onChangeDamageVfx={(damageVfx) => updateLayout({ ...layout, damageVfx })}
           healVfx={layout.healVfx}

@@ -14,7 +14,7 @@ import type {
   DamageVfxId,
   HealVfxId,
 } from './duelUi';
-import { CombatVfxOverlay, PersistentDamageCracks } from './CombatVfxOverlay';
+import { CombatVfxOverlay, PersistentWearOverlay } from './CombatVfxOverlay';
 
 export interface PlayerStageProps {
   idx: 0 | 1;
@@ -35,8 +35,7 @@ export interface PlayerStageProps {
   onToggleNormalSummon: (e: React.MouseEvent) => void;
 }
 
-/** Crack severity for the persistent damage overlay: 3 at/below 2000 LP, 2 below 5000, 1 below 8000. */
-function getDamageSeverity(lp: number): 0 | 1 | 2 | 3 {
+function getWearSeverity(lp: number): 0 | 1 | 2 | 3 {
   if (lp <= 2000) return 3;
   if (lp < 5000) return 2;
   if (lp < 8000) return 1;
@@ -79,7 +78,6 @@ export function PlayerStage({
   const countLabel = player.counterLabel || 'Cont.';
   const playerLabel = idx === 0 ? 'J1' : 'J2';
   const pid = idx === 0 ? 'p1' : 'p2';
-  const damageSeverity = getDamageSeverity(player.lp);
 
   const accentColor = isCritical ? '#f43f5e' : player.barColor;
 
@@ -112,10 +110,8 @@ export function PlayerStage({
         </>
       )}
 
-      {/* Las grietas persistentes son parte de Relámpago/Impacto; Destello y
-          Sin efecto dejan el panel limpio. */}
-      {(damageVfx === 'storm' || damageVfx === 'impact') && (
-        <PersistentDamageCracks idx={idx} damageSeverity={damageSeverity} />
+      {(damageVfx !== 'flash' && damageVfx !== 'off') && (
+        <PersistentWearOverlay idx={idx} wearSeverity={getWearSeverity(player.lp)} />
       )}
       <CombatVfxOverlay
         idx={idx}
