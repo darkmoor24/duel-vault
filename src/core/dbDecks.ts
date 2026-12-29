@@ -6,6 +6,8 @@ import {
 } from './normalize';
 import {
   BINDER_LOCATION,
+  CARD_ZONE_LABELS,
+  MAX_COPIES_PER_ZONE,
   MIN_MAIN_DECK_CARDS,
   type AssembleMove,
   type AssemblePlan,
@@ -107,8 +109,10 @@ export async function createDeck(
 ): Promise<DeckRecord> {
   const trimmed = name.trim();
   const nameKey = assertNonEmptyNormalized(trimmed, 'Nombre del mazo');
-  const maxCopies = options.maxCopiesPerCard ?? 3;
-  assertIntegerAtLeast(maxCopies, 1, 'maxCopiesPerCard debe ser un entero >= 1.');
+  // Campo histórico de compatibilidad: la regla vigente es fija,
+  // máximo 3 por zona, así que ya no se acepta otro valor.
+  void options.maxCopiesPerCard;
+  const maxCopies = MAX_COPIES_PER_ZONE;
 
   const db = await getDb();
   const now = Date.now();
@@ -167,16 +171,24 @@ function buildValidityReport(
   let mainCount = 0;
   let extraCount = 0;
   let sideCount = 0;
-  const perCardTotals = new Map<string, number>();
 
   for (const s of slots) {
     if (s.zone === 'MAIN') mainCount += s.quantity;
     else if (s.zone === 'EXTRA') extraCount += s.quantity;
     else sideCount += s.quantity;
-    perCardTotals.set(s.cardId, (perCardTotals.get(s.cardId) ?? 0) + s.quantity);
   }
 
   const violations: string[] = [];
+  // Máximo 3 por zona, también en casual. Un exceso histórico se avisa
+  // y se puede bajar, pero no se borra solo.
+  for (const slot of slots) {
+    if (slot.quantity > MAX_COPIES_PER_ZONE) {
+      const label = cardNames.get(slot.cardId) ?? slot.cardId;
+      violations.push(
+        `${label}: ${slot.quantity}/${MAX_COPIES_PER_ZONE} copias en ${CARD_ZONE_LABELS[slot.zone]}.`,
+      );
+    }
+  }
   if (deck.enforceLimits) {
     if (mainCount < MIN_MAIN_DECK_CARDS) {
       violations.push(
@@ -190,12 +202,6 @@ function buildValidityReport(
     }
     if (sideCount > 15) {
       violations.push(`Side Deck excede 15 cartas (${sideCount}).`);
-    }
-    for (const [cid, total] of perCardTotals) {
-      if (total > deck.maxCopiesPerCard) {
-        const label = cardNames.get(cid) ?? cid;
-        violations.push(`${label}: ${total}/${deck.maxCopiesPerCard} copias combinadas.`);
-      }
     }
   }
 
@@ -260,14 +266,31 @@ export async function getDeckValidity(deckId: string): Promise<DeckValidityRepor
   return buildValidityReport(deck, slots, cardNames);
 }
 
+export interface SetDeckSlotResult {
+  releasedToBinder: number;
+  pulledFromBinder: number;
+  movedFromDeck: number;
+  createdInDeck: number;
+  createdInBinder: number;
+}
+
+/**
+ * Fija el total de una carta en una zona. El máximo es 3 por zona,
+ * también en mazos casuales; un exceso histórico se puede mantener o
+ * bajar, pero nunca aumentar. Las copias físicas del mazo siguen la
+ * necesidad total de todas las zonas y nunca pasan de ella.
+ */
 export async function setDeckSlot(
   deckId: string,
   cardId: string,
   zone: CardZone,
   quantity: number,
   copyAction: CopyAction = { type: 'none' },
-): Promise<void> {
+): Promise<SetDeckSlotResult> {
   assertIntegerAtLeast(quantity, 0, 'La cantidad debe ser un entero >= 0.');
+  if (copyAction.type !== 'none') {
+    assertIntegerAtLeast(copyAction.count, 0, 'La cantidad de copias debe ser un entero >= 0.');
+  }
 
   const db = await getDb();
   const now = Date.now();
@@ -285,17 +308,23 @@ export async function setDeckSlot(
   let zoneTotalWithoutCard = 0;
   let cardOtherZonesTotal = 0;
 
-  for (const s of currentSlots) {
-    if (s.zone === zone) {
-      if (s.cardId === cardId) oldQtyInZone = s.quantity;
-      else zoneTotalWithoutCard += s.quantity;
-    } else if (s.cardId === cardId) {
-      cardOtherZonesTotal += s.quantity;
+  for (const slot of currentSlots) {
+    if (slot.zone === zone) {
+      if (slot.cardId === cardId) oldQtyInZone = slot.quantity;
+      else zoneTotalWithoutCard += slot.quantity;
+    } else if (slot.cardId === cardId) {
+      cardOtherZonesTotal += slot.quantity;
     }
   }
 
+  if (quantity > MAX_COPIES_PER_ZONE && quantity > oldQtyInZone) {
+    throw new Error(
+      `"${card.name}" excede el máximo de ${MAX_COPIES_PER_ZONE} copias en ${CARD_ZONE_LABELS[zone]}.`,
+    );
+  }
+
   const newZoneTotal = zoneTotalWithoutCard + quantity;
-  const newCardCrossZoneTotal = cardOtherZonesTotal + quantity;
+  const newCardTotal = cardOtherZonesTotal + quantity;
 
   if (deck.enforceLimits && quantity > oldQtyInZone) {
     if (zone === 'EXTRA' && newZoneTotal > 15) {
@@ -303,11 +332,6 @@ export async function setDeckSlot(
     }
     if (zone === 'SIDE' && newZoneTotal > 15) {
       throw new Error('Side Deck no puede exceder 15 cartas con reglas activas.');
-    }
-    if (newCardCrossZoneTotal > deck.maxCopiesPerCard) {
-      throw new Error(
-        `"${card.name}" excede el máximo de ${deck.maxCopiesPerCard} copias combinadas entre Main/Extra/Side.`,
-      );
     }
   }
 
@@ -317,31 +341,37 @@ export async function setDeckSlot(
     await slotsStore.put({ deckId, cardId, zone, quantity });
   }
 
+  const result: SetDeckSlotResult = {
+    releasedToBinder: 0,
+    pulledFromBinder: 0,
+    movedFromDeck: 0,
+    createdInDeck: 0,
+    createdInBinder: 0,
+  };
   const copiesStore = tx.objectStore('physical_copies');
   const inDeckCopies = await copiesStore.index('by-card-location').getAll([cardId, deckId]);
 
-  if (inDeckCopies.length > newCardCrossZoneTotal) {
-    await moveCopiesTo(
-      copiesStore,
-      inDeckCopies,
-      inDeckCopies.length - newCardCrossZoneTotal,
-      BINDER_LOCATION,
-      now,
-    );
+  if (inDeckCopies.length > newCardTotal) {
+    result.releasedToBinder = inDeckCopies.length - newCardTotal;
+    await moveCopiesTo(copiesStore, inDeckCopies, result.releasedToBinder, BINDER_LOCATION, now);
   }
 
-  const presentAfterRelease = Math.min(inDeckCopies.length, newCardCrossZoneTotal);
-  const remainingNeed = Math.max(0, newCardCrossZoneTotal - presentAfterRelease);
+  const presentAfterRelease = Math.min(inDeckCopies.length, newCardTotal);
+  let remainingNeed = Math.max(0, newCardTotal - presentAfterRelease);
 
-  if (copyAction.type === 'pull-from-binder' && copyAction.count > 0 && remainingNeed > 0) {
-    const binderCopies = await copiesStore
-      .index('by-card-location')
-      .getAll([cardId, BINDER_LOCATION]);
-    const take = Math.min(copyAction.count, remainingNeed, binderCopies.length);
-    await moveCopiesTo(copiesStore, binderCopies, take, deckId, now);
-  } else if (copyAction.type === 'add-new-copies' && copyAction.count > 0) {
-    const toDeck = Math.min(copyAction.count, remainingNeed);
-    for (let k = 0; k < copyAction.count; k++) {
+  const pullFrom = async (fromDeckId: string, count: number): Promise<number> => {
+    if (count <= 0 || remainingNeed <= 0) return 0;
+    const candidates = await copiesStore.index('by-card-location').getAll([cardId, fromDeckId]);
+    const take = Math.min(count, remainingNeed, candidates.length);
+    await moveCopiesTo(copiesStore, candidates, take, deckId, now);
+    remainingNeed -= take;
+    return take;
+  };
+
+  const createCopies = async (count: number, overflowToBinder: boolean): Promise<void> => {
+    const toDeck = Math.min(count, remainingNeed);
+    const toBinder = overflowToBinder ? count - toDeck : 0;
+    for (let k = 0; k < toDeck + toBinder; k++) {
       await copiesStore.put({
         id: generateId(),
         cardId,
@@ -349,10 +379,32 @@ export async function setDeckSlot(
         updatedAt: now,
       });
     }
+    result.createdInDeck += toDeck;
+    result.createdInBinder += toBinder;
+    remainingNeed -= toDeck;
+  };
+
+  if (copyAction.type === 'pull-from-binder') {
+    result.pulledFromBinder = await pullFrom(BINDER_LOCATION, copyAction.count);
+  } else if (copyAction.type === 'move-from-deck') {
+    if (copyAction.fromDeckId !== deckId) {
+      await assertDeckExists(
+        tx.objectStore('decks'),
+        copyAction.fromDeckId,
+        'El mazo de origen no existe.',
+      );
+      result.movedFromDeck = await pullFrom(copyAction.fromDeckId, copyAction.count);
+    }
+  } else if (copyAction.type === 'pull-or-create') {
+    result.pulledFromBinder = await pullFrom(BINDER_LOCATION, copyAction.count);
+    await createCopies(copyAction.count - result.pulledFromBinder, false);
+  } else if (copyAction.type === 'add-new-copies') {
+    await createCopies(copyAction.count, true);
   }
 
   await bumpChangesInTx(tx.objectStore('app_state'));
   await tx.done;
+  return result;
 }
 
 export async function getDeckPhysicalStatus(deckId: string): Promise<DeckCardPhysicalStatus[]> {
@@ -688,13 +740,12 @@ export async function addNewCardToDeck(input: AddNewCardToDeckInput): Promise<Ca
   try {
     const deck = await assertDeckExists(tx.objectStore('decks'), input.deckId);
 
+    if (input.quantity > MAX_COPIES_PER_ZONE) {
+      throw new Error(
+        `"${trimmedName}" excede el máximo de ${MAX_COPIES_PER_ZONE} copias en ${CARD_ZONE_LABELS[input.zone]}.`,
+      );
+    }
     if (deck.enforceLimits) {
-      // Carta nueva: su total cross-zone es solo `quantity` (sin slots previos).
-      if (input.quantity > deck.maxCopiesPerCard) {
-        throw new Error(
-          `"${trimmedName}" excede el máximo de ${deck.maxCopiesPerCard} copias combinadas entre Main/Extra/Side.`,
-        );
-      }
       if (input.zone === 'EXTRA' || input.zone === 'SIDE') {
         const currentSlots = await tx.objectStore('deck_slots').index('by-deck').getAll(input.deckId);
         const zoneTotal = currentSlots

@@ -1,10 +1,22 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { defaultDuelSession } from '../src/core/db';
+import {
+  defaultDuelSession,
+  getAppState,
+  resetDbConnectionForTests,
+  setAppState,
+} from '../src/core/db';
 import {
   DEFAULT_DUEL_AUDIO,
   DRAW_PHASE_SECONDS,
   clampDamageDelayMs,
+  createDuelSnapshot,
   loadDuelAudioFastSync,
+  loadDuelSnapshotFastSync,
+  loadDuelSnapshotFromIdb,
+  parseDuelSnapshot,
+  persistDuelSnapshotFaultTolerant,
+  shouldRestoreDuelSnapshot,
   sanitizeDuelAudioSettings,
   adjustPlayerCounter,
   advancePhase,
@@ -29,10 +41,16 @@ import {
   DEFAULT_DUEL_LAYOUT,
   DUEL_LAYOUT_KEY,
   computeDuelSummary,
+  applyStartDiceRoll,
   damageVfxShakes,
+  decideDiceWinner,
+  dicePairSum,
+  initialStartFlow,
   isFlippedOrientationAngle,
   loadDuelLayout,
   orderedPlayersFor,
+  repeatStartDiceRound,
+  rollDicePair,
   rollFairCoin,
   rollFairDie,
   saveDuelLayout,
@@ -364,5 +382,219 @@ describe('duel-panel engine', () => {
     const fresh = startNewDuel(bothMarked, 0);
     expect(fresh.players[0].normalSummonUsed).toBe(false);
     expect(fresh.players[1].normalSummonUsed).toBe(false);
+  });
+
+  it('dados de inicio: J1 tira, luego J2, mayor suma gana y empate repite', () => {
+    expect(initialStartFlow(true)).toEqual({ step: 'confirm' });
+    const start = initialStartFlow(false);
+    expect(start.step).toBe('roll');
+    if (start.step !== 'roll') throw new Error('flujo inicial inválido');
+
+    // Fuera de turno no cambia nada (misma referencia).
+    expect(applyStartDiceRoll(start, 1, [6, 6])).toBe(start);
+
+    const afterJ1 = applyStartDiceRoll(start, 0, [4, 5]);
+    expect(afterJ1).toMatchObject({ step: 'roll', turn: 1, rolls: [[4, 5], null] });
+    if (afterJ1.step !== 'roll') throw new Error('flujo inválido');
+    expect(applyStartDiceRoll(afterJ1, 0, [1, 1])).toBe(afterJ1);
+
+    const decided = applyStartDiceRoll(afterJ1, 1, [3, 3]);
+    expect(decided).toMatchObject({ step: 'decide', winner: 0, rolls: [[4, 5], [3, 3]] });
+    expect(dicePairSum([4, 5])).toBe(9);
+    expect(decideDiceWinner([[2, 2], [6, 1]])).toBe(1);
+    expect(decideDiceWinner([[3, 5], [4, 4]])).toBe('tie');
+
+    const tied = applyStartDiceRoll(afterJ1, 1, [4, 5]);
+    expect(tied.step).toBe('tie');
+    const repeated = repeatStartDiceRound(tied);
+    expect(repeated).toMatchObject({
+      step: 'roll',
+      turn: 0,
+      round: 2,
+      rolls: [null, null],
+    });
+    expect(repeatStartDiceRound(decided)).toBe(decided);
+
+    const sequence = [2, 6] as const;
+    let idx = 0;
+    expect(rollDicePair(() => sequence[idx++] ?? 1)).toEqual([2, 6]);
+  });
+
+  it('persistencia: foto completa restaura duelo activo y relojes pausados', async () => {
+    const base = defaultDuelSession();
+    const session = {
+      ...base,
+      players: [
+        {
+          ...base.players[0],
+          lp: 4200,
+          name: 'Sergio',
+          counter: 3,
+          counterLabel: 'Contadores',
+          normalSummonUsed: true,
+        },
+        { ...base.players[1], lp: 6500, name: 'Rival', counter: 1 },
+      ] as typeof base.players,
+      turn: { number: 4, activePlayer: 1 as const, phase: 'BP' as const },
+      history: [
+        {
+          id: 'h1',
+          type: 'damage' as const,
+          player: 0 as const,
+          before: [8000, 8000] as [number, number],
+          after: [4200, 8000] as [number, number],
+          turnNumber: 4,
+          phase: 'BP' as const,
+          timestamp: 123,
+        },
+      ],
+      timer: {
+        enabled: true,
+        durationSec: 180,
+        anchorMs: 10_000,
+        accumulatedMs: 5_000,
+        running: true,
+      },
+    };
+    const snapshot = createDuelSnapshot(
+      {
+        session,
+        duelActive: true,
+        initialDrawOpen: false,
+        playerTimers: [
+          { ...session.timer, accumulatedMs: 20_000 },
+          {
+            enabled: true,
+            durationSec: 180,
+            anchorMs: null,
+            accumulatedMs: 30_000,
+            running: false,
+          },
+        ],
+      },
+      25_000,
+    );
+    expect(snapshot.timersWereRunning).toBe(true);
+    expect(snapshot.session.timer).toMatchObject({
+      running: false,
+      anchorMs: null,
+      accumulatedMs: 20_000,
+    });
+    expect(snapshot.playerTimers[0]).toMatchObject({
+      running: false,
+      anchorMs: null,
+      accumulatedMs: 35_000,
+    });
+
+    const restored = parseDuelSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    expect(restored).toMatchObject({
+      duelActive: true,
+      initialDrawOpen: false,
+      savedAt: 25_000,
+      session: {
+        turn: { number: 4, activePlayer: 1, phase: 'BP' },
+      },
+    });
+    expect(restored?.session.players[0]).toMatchObject({
+      lp: 4200,
+      name: 'Sergio',
+      counter: 3,
+      normalSummonUsed: true,
+    });
+    expect(restored?.session.history).toHaveLength(1);
+    expect(restored?.playerTimers[1].accumulatedMs).toBe(30_000);
+
+    // Sesión vieja sin campos nuevos: se lee sin romper y no inventa duelo activo.
+    const legacy = parseDuelSnapshot(session, 999);
+    expect(legacy).toMatchObject({
+      savedAt: 999,
+      duelActive: false,
+      initialDrawOpen: false,
+      timersWereRunning: false,
+    });
+    expect(legacy?.session.timer.running).toBe(false);
+    expect(legacy?.playerTimers[0].accumulatedMs).toBe(0);
+
+    // Una foto vieja no pisa estado nuevo ni cambios locales.
+    expect(shouldRestoreDuelSnapshot(restored, 24_999, false)).toBe(true);
+    expect(shouldRestoreDuelSnapshot(restored, 25_000, false)).toBe(false);
+    expect(shouldRestoreDuelSnapshot(restored, 1, true)).toBe(false);
+    expect(shouldRestoreDuelSnapshot(null, 0, false)).toBe(false);
+  });
+
+  it('persistencia: localStorage borrado/corrupto restaura desde IndexedDB', async () => {
+    await resetDbConnectionForTests();
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('duel-vault-db');
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
+    const store = new Map<string, string>();
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => void store.set(key, value),
+        removeItem: (key: string) => void store.delete(key),
+      },
+      configurable: true,
+    });
+    try {
+      const base = defaultDuelSession();
+      const snapshot = createDuelSnapshot(
+        {
+          session: {
+            ...base,
+            players: [
+              { ...base.players[0], lp: 3100, name: 'Sergio' },
+              { ...base.players[1], lp: 8000 },
+            ],
+            turn: { number: 1, activePlayer: 0, phase: 'DP' },
+          },
+          duelActive: true,
+          initialDrawOpen: true,
+          playerTimers: [base.timer, { ...base.timer }],
+        },
+        50_000,
+      );
+      persistDuelSnapshotFaultTolerant(snapshot);
+      expect(loadDuelSnapshotFastSync()?.session.players[0].lp).toBe(3100);
+      const initial = createInitialDuelStoreState();
+      expect(initial.duelActive).toBe(true);
+      expect(initial.initialDrawOpen).toBe(true);
+      expect(initial.session.players[0].lp).toBe(3100);
+
+      // Esperar la escritura IDB y simular reinicio con LS borrado.
+      for (let i = 0; i < 20 && !(await getAppState('duel_session')); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      store.clear();
+      expect(loadDuelSnapshotFastSync()).toBeNull();
+      const fromIdb = await loadDuelSnapshotFromIdb();
+      expect(fromIdb).toMatchObject({
+        savedAt: 50_000,
+        duelActive: true,
+        initialDrawOpen: true,
+      });
+      expect(fromIdb?.session.players[0]).toMatchObject({ lp: 3100, name: 'Sergio' });
+
+      store.set('duel-vault-session-v2', '{corrupto');
+      expect(loadDuelSnapshotFastSync()).toBeNull();
+      expect((await loadDuelSnapshotFromIdb())?.savedAt).toBe(50_000);
+
+      // IDB viejo en formato sesión también se puede reconciliar.
+      await setAppState({ key: 'duel_session', value: base, updatedAt: 60_000 });
+      expect(await loadDuelSnapshotFromIdb()).toMatchObject({
+        savedAt: 60_000,
+        duelActive: false,
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: prev,
+        configurable: true,
+      });
+      await resetDbConnectionForTests();
+    }
   });
 });

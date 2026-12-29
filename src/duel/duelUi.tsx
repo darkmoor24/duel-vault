@@ -196,8 +196,28 @@ export function rollFairCoin(): 'Cara' | 'Cruz' {
   return fairRandomInt(2) === 0 ? 'Cara' : 'Cruz';
 }
 
-export function rollFairDie(): 1 | 2 | 3 | 4 | 5 | 6 {
-  return (fairRandomInt(6) + 1) as 1 | 2 | 3 | 4 | 5 | 6;
+export type DieValue = 1 | 2 | 3 | 4 | 5 | 6;
+export type DicePair = readonly [DieValue, DieValue];
+
+export function rollFairDie(): DieValue {
+  return (fairRandomInt(6) + 1) as DieValue;
+}
+
+export function rollDicePair(rng: () => DieValue = rollFairDie): DicePair {
+  return [rng(), rng()];
+}
+
+export function dicePairSum(pair: DicePair): number {
+  return pair[0] + pair[1];
+}
+
+export function decideDiceWinner(
+  rolls: readonly [DicePair, DicePair],
+): 0 | 1 | 'tie' {
+  const first = dicePairSum(rolls[0]);
+  const second = dicePairSum(rolls[1]);
+  if (first === second) return 'tie';
+  return first > second ? 0 : 1;
 }
 
 export interface CounterSparkState {
@@ -260,7 +280,10 @@ export function saveRecentNickname(name: string): string[] {
   return next;
 }
 
-export const DieFaceSvg: React.FC<{ value: number }> = ({ value }) => {
+export const DieFaceSvg: React.FC<{ value: number; className?: string }> = ({
+  value,
+  className = 'w-16 h-16',
+}) => {
   const pips: Record<number, Array<[number, number]>> = {
     1: [[12, 12]],
     2: [
@@ -296,7 +319,7 @@ export const DieFaceSvg: React.FC<{ value: number }> = ({ value }) => {
   };
   const coords = pips[value] ?? pips[1]!;
   return (
-    <svg viewBox="0 0 24 24" className="w-16 h-16" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
       <rect
         x="2"
         y="2"
@@ -314,14 +337,61 @@ export const DieFaceSvg: React.FC<{ value: number }> = ({ value }) => {
   );
 };
 
-export interface StartFlowState {
-  step: 'confirm' | 'call' | 'result';
-  caller: 0 | 1;
-  calledSide: 'Cara' | 'Cruz';
-  outcome: 'Cara' | 'Cruz';
-  winner: 0 | 1;
-  flipKey: number;
-  flipping: boolean;
+export type StartFlowState =
+  | { step: 'confirm' }
+  | {
+      step: 'roll';
+      turn: 0 | 1;
+      rolling: boolean;
+      round: number;
+      rolls: readonly [DicePair | null, DicePair | null];
+      rollKey: number;
+    }
+  | { step: 'tie'; round: number; rolls: readonly [DicePair, DicePair]; rollKey: number }
+  | {
+      step: 'decide';
+      round: number;
+      winner: 0 | 1;
+      rolls: readonly [DicePair, DicePair];
+      rollKey: number;
+    };
+
+export function initialStartFlow(duelActive: boolean): StartFlowState {
+  return duelActive
+    ? { step: 'confirm' }
+    : { step: 'roll', turn: 0, rolling: false, round: 1, rolls: [null, null], rollKey: 0 };
+}
+
+export function applyStartDiceRoll(
+  flow: StartFlowState,
+  player: 0 | 1,
+  pair: DicePair,
+): StartFlowState {
+  if (flow.step !== 'roll' || flow.turn !== player || flow.rolls[player] !== null) {
+    return flow;
+  }
+  if (player === 0) {
+    return { ...flow, turn: 1, rolling: false, rolls: [pair, null] };
+  }
+  const first = flow.rolls[0];
+  if (!first) return flow;
+  const rolls: readonly [DicePair, DicePair] = [first, pair];
+  const winner = decideDiceWinner(rolls);
+  return winner === 'tie'
+    ? { step: 'tie', round: flow.round, rolls, rollKey: flow.rollKey }
+    : { step: 'decide', round: flow.round, winner, rolls, rollKey: flow.rollKey };
+}
+
+export function repeatStartDiceRound(flow: StartFlowState): StartFlowState {
+  if (flow.step !== 'tie') return flow;
+  return {
+    step: 'roll',
+    turn: 0,
+    rolling: false,
+    round: flow.round + 1,
+    rolls: [null, null],
+    rollKey: flow.rollKey,
+  };
 }
 
 export const PHASE_FULL_LABELS: Record<DuelPhase, string> = {

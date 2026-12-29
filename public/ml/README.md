@@ -14,6 +14,8 @@ escáner lo dice con un mensaje claro y sigue en modo solo-hash.
 | `art_hashes.bin` | Generado en local con `ml/build_art_hashes.py` | Galería de dHash 64 bits (`BigUint64Array`) |
 | `art_hash_index.json` | Generado en local con `ml/build_art_hashes.py` | `[{image_id, card_id, name}]`, mismo orden que el `.bin` |
 | `ort-wasm-simd*.wasm` / `.mjs` | Copiados con `npm run setup:ml` (`scripts/copy-ml-assets.mjs`) | Backend WASM de onnxruntime-web |
+| `set_codes.json` | Generado con `ml/build_set_codes.py` | Búsqueda por código de carta |
+| `card_catalog.json` | Generado con `ml/build_card_catalog.py` | Catálogo completo del creador de mazos; carga perezosa, no precache |
 
 ## Corrección importante: el modelo latino NO es `latin_PP-OCRv4_rec`
 
@@ -70,3 +72,18 @@ python3 ml/build_art_hashes.py \
 El script trabaja solo sobre el dataset local; no descarga las 13k
 imágenes. Ver su docstring para el formato exacto y la correspondencia
 de la ROI de arte con `image_url_cropped`.
+
+
+## Generar el catálogo del creador de mazos
+
+```powershell
+python ml/build_card_catalog.py
+```
+
+Descarga los datos de cartas una vez y toma los nombres en español de
+`public/ml/art_hash_index.json` si existe; si no, de
+`ml/dataset/catalog_es.json`. El resultado queda en
+`public/ml/card_catalog.json`, es local y no se sube al repo. La app lo
+carga solo al abrir **Crear con catálogo** y lo guarda en caché runtime.
+Las ilustraciones en línea son opcionales: solo se piden las que se ven
+o están en mazos, nunca todo el catálogo.

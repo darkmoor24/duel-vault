@@ -327,6 +327,53 @@ export async function moveCopiesTo(
   }
 }
 
+export interface DeckPhysicalNeed {
+  needed: number;
+  present: number;
+  missing: number;
+}
+
+/**
+ * Necesidad física de una carta en un mazo: suma de todas sus zonas.
+ * Una carta puede pedir 3 en Main y 3 en Side, así que necesita 6 copias
+ * físicas en ese mazo; el tope de 3 es por zona, no por ubicación.
+ */
+export async function getDeckPhysicalNeedInTx(
+  slotsByDeck: { getAll(query: string): Promise<DeckSlotRecord[]> },
+  copiesByCardLocation: {
+    getAll(query: [string, string]): Promise<PhysicalCopyRecord[]>;
+  },
+  deckId: string,
+  cardId: string,
+): Promise<DeckPhysicalNeed> {
+  const [slots, presentCopies] = await Promise.all([
+    slotsByDeck.getAll(deckId),
+    copiesByCardLocation.getAll([cardId, deckId]),
+  ]);
+  const needed = slots
+    .filter((slot) => slot.cardId === cardId)
+    .reduce((sum, slot) => sum + slot.quantity, 0);
+  const present = presentCopies.length;
+  return { needed, present, missing: Math.max(0, needed - present) };
+}
+
+/** Rechaza si meter `count` copias físicas excede lo que el mazo necesita. */
+export function assertPhysicalCapacity(
+  need: DeckPhysicalNeed,
+  count: number,
+  deckName: string,
+): void {
+  if (count <= need.missing) return;
+  if (need.needed === 0) {
+    throw new Error(
+      `Primero agrega la carta a la lista de ${deckName}; sin eso no se guardan copias físicas ahí.`,
+    );
+  }
+  throw new Error(
+    `${deckName} necesita ${need.needed} copia(s) de esta carta, ya tiene ${need.present} y faltan ${need.missing}; no se pueden meter ${count}.`,
+  );
+}
+
 export async function getAppState<K extends AppStateEntry['key']>(
   key: K,
 ): Promise<Extract<AppStateEntry, { key: K }> | null> {

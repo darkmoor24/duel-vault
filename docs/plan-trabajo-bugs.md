@@ -197,12 +197,20 @@ hacer primero; el (B) es un proyecto aparte.
 
 ### Generador de decks
 
-- [ ] **V4-C1. Generador/constructor de decks tipo Master Duel**
-  Hecho cuando: hay una pantalla para armar decks buscando y filtrando cartas
-  (por tipo, atributo, nivel, etc.) y agregándolas a Main / Extra / Side,
-  viendo el deck de forma visual. Referencia: el constructor de Master Duel
-  y el de Master Duel Pro (este último es open source; se puede estudiar su
-  código como referencia, respetando su licencia).
+- [x] **V4-C1. Generador/constructor de decks tipo Master Duel**
+  Implementado el 2026-12-28 en la copia local, pendiente de prueba en
+  celular y de push/deploy con aprobación en vivo. Incluye catálogo local
+  generado con `ml/build_card_catalog.py` (`public/ml/card_catalog.json`,
+  carga perezosa y caché runtime, sin precache), búsqueda por nombre
+  ES/EN/código/passcode, filtros por tipo/atributo/nivel-rango-enlace/
+  ATK/DEF/arquetipo, vista visual por zonas, ubicación física exacta y
+  acciones explícitas para traer desde colección, mover desde otro mazo
+  avisando que quedará faltante, dejar solo en lista o registrar copias.
+  Ilustraciones en línea opcionales con ajuste visible: foto propia
+  primero, ilustración solo si se activa y hay internet, caché solo de
+  cartas vistas o en mazos y ficha offline como respaldo.
+  Catálogo generado en esta fase: 14,764 cartas, 14,223 con nombre en
+  español, 6,398,270 bytes (1,397,899 gzip aprox.).
 
 ## Resumen por área
 
@@ -228,3 +236,4 @@ hacer primero; el (B) es un proyecto aparte.
 | 2026-12-11 | Ítem 2 aclarado: los VFX son de daño/salud. Ítem 17: layouts para ver la colección (lista, flex/grid, por imagen) y los decks como cuadrícula de cajas estilo Master Duel. V4-C1: generador/constructor de decks tipo Master Duel / Master Duel Pro (open source, como referencia). La sección v4 ahora agrupa OCR y generador de decks. |
 | 2026-12-11 | Los planes quedaron en el repo (docs/). V4-B3: si hacen falta filtros de tratamiento de imagen (escala de grises, contraste, etc.) para mejorar la detección, sobre todo en foil, se aplican al entrenar. |
 | 2026-12-11 | Implementación v3 de los 17 ítems en rama v3 (versión 3.0.0): verificada con tsc, tests y build; prueba en dispositivo pendiente. Dudas discutidas entre 3 agentes (simplicidad, UX, riesgos). |
+| 2026-12-28 | Bloque aprobado por Sergio implementado en copia local: máximo 3 por zona también en casual y rastreo físico limitado a la necesidad total del mazo; inicio de duelo con 2d6 por jugador en vez de moneda; V4-C1 creador con catálogo e ilustraciones en línea opcionales; diagnóstico del escáner colapsado sin borrar Hamming/glare/OCR; persistencia completa del duelo en curso con localStorage + IndexedDB, relojes restaurados pausados y botón para reanudar. Sin push/deploy hasta aprobación en vivo; falta prueba en celular. |

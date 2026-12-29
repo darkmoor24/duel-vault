@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AssembleDriftError,
   DuplicateCardError,
+  addPhysicalCopies,
+  movePhysicalCopies,
   createDeck,
   deleteCard,
   deleteDeck,
@@ -98,21 +100,22 @@ describe('core-storage invariants', () => {
     await expect(createDeck('  fire kings  ')).rejects.toThrow(/Ya existe/);
   });
 
-  it('enforces hard limits (Extra<=15, Side<=15, cross-zone<=3) while keeping Main 40-60 as soft validity', async () => {
+  it('enforces hard limits (Extra<=15, Side<=15, max 3 por zona) while keeping Main 40-60 as soft validity', async () => {
     const deck = await createDeck('Main Test', { enforceLimits: true });
     const staple = await upsertCard({ name: 'Infinite Impermanence' });
 
-    await setDeckSlot(deck.id, staple.id, 'MAIN', 2);
-    await setDeckSlot(deck.id, staple.id, 'SIDE', 1);
+    await setDeckSlot(deck.id, staple.id, 'MAIN', 3);
+    await setDeckSlot(deck.id, staple.id, 'SIDE', 3);
 
-    // 2 Main + 2 Side = 4 > 3 should hard-fail
-    await expect(setDeckSlot(deck.id, staple.id, 'SIDE', 2)).rejects.toThrow(/excede el máximo/);
+    // 3 Main + 3 Side es válido: el máximo es por zona, no combinado.
+    await expect(setDeckSlot(deck.id, staple.id, 'SIDE', 4)).rejects.toThrow(/excede el máximo de 3 copias en Side Deck/);
+    await expect(setDeckSlot(deck.id, staple.id, 'MAIN', 4)).rejects.toThrow(/excede el máximo de 3 copias en Main Deck/);
 
     // Main < 40 is allowed as a write, reported via soft validity
     const validity = await getDeckValidity(deck.id);
     expect(validity.valid).toBe(false);
-    expect(validity.mainCount).toBe(2);
-    expect(validity.sideCount).toBe(1);
+    expect(validity.mainCount).toBe(3);
+    expect(validity.sideCount).toBe(3);
     expect(validity.violations.some((v) => v.includes('Main Deck incompleto'))).toBe(true);
 
     // Extra > 15 hard-fails when enforceLimits=true
@@ -127,7 +130,15 @@ describe('core-storage invariants', () => {
   it('allows enabling enforceLimits on an invalid casual deck without deleting cards and allows reducing violations', async () => {
     const deck = await createDeck('Casual Deck', { enforceLimits: false });
     const card = await upsertCard({ name: 'Blue-Eyes White Dragon' });
+    await expect(setDeckSlot(deck.id, card.id, 'MAIN', 4)).rejects.toThrow(/máximo de 3/);
+    // Exceso histórico sembrado directo en IDB, como vendría de un respaldo viejo.
+    const db = await getDb();
+    await db.put('deck_slots', { deckId: deck.id, cardId: card.id, zone: 'MAIN', quantity: 5 });
+    const casualReport = await getDeckValidity(deck.id);
+    expect(casualReport.violations.some((v) => v.includes('5/3 copias en Main Deck'))).toBe(true);
     await setDeckSlot(deck.id, card.id, 'MAIN', 5);
+    await setDeckSlot(deck.id, card.id, 'MAIN', 4);
+    await db.put('deck_slots', { deckId: deck.id, cardId: card.id, zone: 'MAIN', quantity: 5 });
 
     const report = await setDeckEnforceLimits(deck.id, true);
     expect(report.valid).toBe(false);
@@ -143,13 +154,9 @@ describe('core-storage invariants', () => {
   it('releases surplus physical copies back to binder on slot decrease and deck delete, and cascades card delete', async () => {
     const deckA = await createDeck('Fire Kings');
     const deckB = await createDeck('Branded');
-    const ash = await upsertCard({
-      name: 'Ash Blossom',
-      addPhysicalCopies: 3,
-      copyLocationDeckId: deckA.id,
-    });
+    const ash = await upsertCard({ name: 'Ash Blossom', addPhysicalCopies: 3 });
 
-    await setDeckSlot(deckA.id, ash.id, 'MAIN', 3);
+    await setDeckSlot(deckA.id, ash.id, 'MAIN', 3, { type: 'pull-from-binder', count: 3 });
     // Reduce slot in deckA from 3 to 1 -> 2 copies automatically return to binder
     await setDeckSlot(deckA.id, ash.id, 'MAIN', 1);
 
@@ -175,13 +182,9 @@ describe('core-storage invariants', () => {
   it('computes assemble preview and aborts execution if inventory drifts mid-flight', async () => {
     const deckA = await createDeck('Deck A');
     const deckB = await createDeck('Deck B');
-    const veiler = await upsertCard({
-      name: 'Effect Veiler',
-      addPhysicalCopies: 2,
-      copyLocationDeckId: deckA.id,
-    });
+    const veiler = await upsertCard({ name: 'Effect Veiler', addPhysicalCopies: 2 });
 
-    await setDeckSlot(deckA.id, veiler.id, 'MAIN', 2);
+    await setDeckSlot(deckA.id, veiler.id, 'MAIN', 2, { type: 'pull-from-binder', count: 2 });
     await setDeckSlot(deckB.id, veiler.id, 'MAIN', 3);
 
     const plan = await previewAssembleDeck(deckB.id);
@@ -236,9 +239,8 @@ describe('core-storage invariants', () => {
       name: 'Mirror Force',
       mediaBlob: jpegBlob,
       addPhysicalCopies: 1,
-      copyLocationDeckId: deck.id,
     });
-    await setDeckSlot(deck.id, card.id, 'MAIN', 1);
+    await setDeckSlot(deck.id, card.id, 'MAIN', 1, { type: 'pull-from-binder', count: 1 });
 
     const prepared = await prepareBackupZip({ includeMedia: true });
     expect(prepared.cardCount).toBe(1);
@@ -274,25 +276,28 @@ describe('core-storage invariants', () => {
   });
 
   it('ítem 15: sin mínimo 40 en Main no es válido ni listo; Extra/Side opcionales sin mínimo', async () => {
-    const deck = await createDeck('Listo Test', { enforceLimits: true, maxCopiesPerCard: 99 });
-    const card = await upsertCard({ name: 'Filler Card' });
-
-    await setDeckSlot(deck.id, card.id, 'MAIN', 39);
+    const deck = await createDeck('Listo Test', { enforceLimits: true });
+    for (let i = 1; i <= 39; i++) {
+      const card = await upsertCard({ name: `Filler Card ${i}` });
+      await setDeckSlot(deck.id, card.id, 'MAIN', 1);
+    }
     let report = await getDeckValidity(deck.id);
     expect(report.mainCount).toBe(39);
     expect(report.valid).toBe(false);
     expect(report.readyToPlay).toBe(false);
 
-    // 40 en Main y 0 en Extra/Side: listo (Extra y Side no tienen mínimo).
-    await setDeckSlot(deck.id, card.id, 'MAIN', 40);
+    const fortieth = await upsertCard({ name: 'Filler Card 40' });
+    await setDeckSlot(deck.id, fortieth.id, 'MAIN', 1);
     report = await getDeckValidity(deck.id);
     expect(report.extraCount).toBe(0);
     expect(report.sideCount).toBe(0);
     expect(report.valid).toBe(true);
     expect(report.readyToPlay).toBe(true);
 
-    // El máximo existente se respeta con reglas activas.
-    await setDeckSlot(deck.id, card.id, 'MAIN', 61);
+    for (let i = 41; i <= 61; i++) {
+      const card = await upsertCard({ name: `Filler Card ${i}` });
+      await setDeckSlot(deck.id, card.id, 'MAIN', 1);
+    }
     report = await getDeckValidity(deck.id);
     expect(report.valid).toBe(false);
     expect(report.readyToPlay).toBe(false);
@@ -300,19 +305,50 @@ describe('core-storage invariants', () => {
   });
 
   it('ítem 15: en modo casual el mínimo 40 también manda para listo, sin violaciones de reglas', async () => {
-    const deck = await createDeck('Casual Listo', { enforceLimits: false, maxCopiesPerCard: 99 });
-    const card = await upsertCard({ name: 'Casual Filler' });
-
-    await setDeckSlot(deck.id, card.id, 'MAIN', 39);
+    const deck = await createDeck('Casual Listo', { enforceLimits: false });
+    for (let i = 1; i <= 39; i++) {
+      const card = await upsertCard({ name: `Casual Filler ${i}` });
+      await setDeckSlot(deck.id, card.id, 'MAIN', 1);
+    }
     let report = await getDeckValidity(deck.id);
     expect(report.violations).toEqual([]);
     expect(report.valid).toBe(false);
     expect(report.readyToPlay).toBe(false);
 
-    await setDeckSlot(deck.id, card.id, 'MAIN', 40);
+    const fortieth = await upsertCard({ name: 'Casual Filler 40' });
+    await setDeckSlot(deck.id, fortieth.id, 'MAIN', 1);
     report = await getDeckValidity(deck.id);
     expect(report.valid).toBe(true);
     expect(report.readyToPlay).toBe(true);
+  });
+
+  it('físicas: no entran a un mazo más de las que su lista necesita (3 Main + 3 Side = 6)', async () => {
+    const deckA = await createDeck('Origen Staples');
+    const deckB = await createDeck('Destino Staples');
+    const ash = await upsertCard({ name: 'Ash Blossom Staple', addPhysicalCopies: 6 });
+    await setDeckSlot(deckA.id, ash.id, 'MAIN', 3, { type: 'pull-from-binder', count: 3 });
+    await setDeckSlot(deckB.id, ash.id, 'MAIN', 3);
+    await setDeckSlot(deckB.id, ash.id, 'SIDE', 3);
+
+    await expect(movePhysicalCopies(ash.id, deckA.id, deckB.id, 4)).rejects.toThrow(/Solo hay 3/);
+    await expect(addPhysicalCopies(ash.id, 7, deckB.id)).rejects.toThrow(/faltan 6/);
+    expect(await movePhysicalCopies(ash.id, deckA.id, deckB.id, 2)).toBe(2);
+
+    const statusA = (await getDeckPhysicalStatus(deckA.id)).find((s) => s.cardId === ash.id);
+    const statusB = (await getDeckPhysicalStatus(deckB.id)).find((s) => s.cardId === ash.id);
+    expect(statusA?.present).toBe(1);
+    expect(statusA?.needed).toBe(3);
+    expect(statusB?.present).toBe(2);
+    expect(statusB?.needed).toBe(6);
+
+    const noSlot = await createDeck('Sin Slot');
+    await expect(movePhysicalCopies(ash.id, BINDER_LOCATION, noSlot.id, 1)).rejects.toThrow(/Primero agrega/);
+    await expect(addPhysicalCopies(ash.id, 1, noSlot.id)).rejects.toThrow(/Primero agrega/);
+    await expect(
+      upsertCard({ name: 'Carta Sin Slot', addPhysicalCopies: 1, copyLocationDeckId: noSlot.id }),
+    ).rejects.toThrow(/Primero agrega/);
+    const db = await getDb();
+    expect((await db.getAll('cards')).some((c) => c.name === 'Carta Sin Slot')).toBe(false);
   });
 
   it('ítem 5 core: la ubicación sin mazo se etiqueta Colección', async () => {
@@ -353,8 +389,10 @@ describe('core-storage invariants', () => {
     expect(second.migrated).toBe(false);
 
     const session = await getAppState('duel_session');
-    expect(session?.value.players[0].lp).toBe(4200);
-    expect(session?.value.players[0].barColor).toBe('#ef4444');
+    const migratedSession =
+      session?.value && 'players' in session.value ? session.value : null;
+    expect(migratedSession?.players[0].lp).toBe(4200);
+    expect(migratedSession?.players[0].barColor).toBe('#ef4444');
     expect(store.get('duel-state')).toBeTruthy();
   });
 });

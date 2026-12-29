@@ -18,6 +18,7 @@ import {
 } from '../core/db';
 import {
   BINDER_LOCATION,
+  MAX_COPIES_PER_ZONE,
   type AssemblePlan,
   type CardZone,
   type DeckValidityReport,
@@ -27,6 +28,7 @@ import { ChevronLeftIcon, CloseIcon, EditPencilIcon } from '../shell/Icons';
 import { AddCardControls } from './AddCardControls';
 import { CardThumb } from './CardThumb';
 import { DeckAddCardModal, DeckAssembleModal } from './DeckEditorModals';
+import { DeckCreatorModal } from './DeckCreatorModal';
 import { CopyQuantitySelector, errorMessage, useFuzzyCardIds } from './vaultShared';
 
 /** Etiqueta y estilo del badge de validez (modo casual / válido / violación). */
@@ -80,6 +82,7 @@ export function DeckEditor({
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [creatorOpen, setCreatorOpen] = useState(false);
   const [allCards, setAllCards] = useState<CardWithLocationSummary[]>([]);
   const [addQuery, setAddQuery] = useState('');
   const addFilteredIds = useFuzzyCardIds(addQuery, allCards);
@@ -298,7 +301,7 @@ export function DeckEditor({
           )}
         </div>
 
-        {deck.enforceLimits && validity.violations.length > 1 && (
+        {validity.violations.length > 1 && (
           <details className="text-xs text-amber-300">
             <summary className="cursor-pointer">Ver {validity.violations.length} avisos de reglas</summary>
             <ul className="list-disc pl-4 pt-1 flex flex-col gap-0.5">
@@ -334,7 +337,13 @@ export function DeckEditor({
             cartas ya registradas como tercer camino. */}
         <div className="flex flex-col gap-2 text-xs">
           <AddCardControls
-            deckContext={{ deckId: deck.id, deckName: deck.name, zone: activeZone }}
+            deckContext={{
+              deckId: deck.id,
+              deckName: deck.name,
+              zone: activeZone,
+              enforceLimits: deck.enforceLimits,
+              maxCopiesPerZone: MAX_COPIES_PER_ZONE,
+            }}
             onSaved={() => {
               void refreshDeck();
             }}
@@ -349,6 +358,13 @@ export function DeckEditor({
             className="py-2 rounded-xl bg-slate-900 border border-cyan-500/30 hover:border-cyan-300/60 text-cyan-100 font-semibold"
           >
             + De mi colección
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreatorOpen(true)}
+            className="py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black"
+          >
+            Crear con catálogo
           </button>
         </div>
 
@@ -374,8 +390,14 @@ export function DeckEditor({
           if (!card || !st) return null;
           const missingInDeck = Math.max(0, st.needed - st.present);
           const handleMoveCopies = async (from: string, count: number) => {
-            await movePhysicalCopies(card.id, from, deck.id, Math.min(missingInDeck, count));
-            await refreshDeck();
+            setActionError('');
+            try {
+              await movePhysicalCopies(card.id, from, deck.id, Math.min(missingInDeck, count));
+              await refreshDeck();
+            } catch (err) {
+              setActionError(errorMessage(err, 'No se pudieron mover las copias.'));
+              await refreshDeck();
+            }
           };
 
           return (
@@ -405,24 +427,8 @@ export function DeckEditor({
                         onChange={(n) => {
                           if (n !== null) void handleSetQty(card.id, n);
                         }}
-                        max={deck.enforceLimits ? deck.maxCopiesPerCard : 3}
+                        max={Math.max(MAX_COPIES_PER_ZONE, slot.quantity)}
                       />
-                      {!deck.enforceLimits && (
-                        <>
-                          <button
-                            onClick={() => void handleSetQty(card.id, Math.max(1, slot.quantity - 1))}
-                            className="w-7 h-7 rounded-lg bg-zinc-800 font-bold"
-                          >
-                            −
-                          </button>
-                          <button
-                            onClick={() => void handleSetQty(card.id, slot.quantity + 1)}
-                            className="w-7 h-7 rounded-lg bg-zinc-800 font-bold"
-                          >
-                            +
-                          </button>
-                        </>
-                      )}
                     </div>
                     <span className="text-zinc-400 tabular-nums">
                       Físicas: {st.present}/{st.needed}
@@ -439,7 +445,7 @@ export function DeckEditor({
                       onClick={() => void handleMoveCopies(BINDER_LOCATION, st.inBinder)}
                       className="px-2 py-0.5 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-semibold"
                     >
-                      En tu colección ×{st.inBinder} · Traer aquí
+                      En tu colección ×{st.inBinder} · Traer {Math.min(missingInDeck, st.inBinder)} aquí
                     </button>
                   )}
 
@@ -449,15 +455,21 @@ export function DeckEditor({
                       onClick={() => void handleMoveCopies(other.deckId, other.count)}
                       className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold text-left"
                     >
-                      Ausente — actualmente en: {other.deckName} (×{other.count}) · Mover
+                      Ausente — actualmente en: {other.deckName} (×{other.count}) · Mover {Math.min(missingInDeck, other.count)}
                     </button>
                   ))}
 
                   {st.notOwned > 0 && (
                     <button
                       onClick={async () => {
-                        await addPhysicalCopies(card.id, 1, deck.id);
-                        await refreshDeck();
+                        setActionError('');
+                        try {
+                          await addPhysicalCopies(card.id, 1, deck.id);
+                          await refreshDeck();
+                        } catch (err) {
+                          setActionError(errorMessage(err, 'No se pudo registrar la copia.'));
+                          await refreshDeck();
+                        }
                       }}
                       className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-300 font-semibold"
                     >
@@ -520,11 +532,20 @@ export function DeckEditor({
           setPickedAction={setPickedAction}
           pickedSummary={pickedSummary}
           slots={slots}
-          enforceLimits={deck.enforceLimits}
-          maxCopiesPerCard={deck.maxCopiesPerCard}
           onClose={() => setAddModalOpen(false)}
           onConfirmed={refreshDeck}
           onError={(msg) => setActionError(msg)}
+        />
+      )}
+
+      {creatorOpen && (
+        <DeckCreatorModal
+          deckId={deck.id}
+          initialZone={activeZone}
+          onClose={() => setCreatorOpen(false)}
+          onChanged={() => {
+            void refreshDeck();
+          }}
         />
       )}
 

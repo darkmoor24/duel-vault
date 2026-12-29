@@ -14,6 +14,7 @@ import {
 } from '../core/db';
 import {
   BINDER_LOCATION,
+  MAX_COPIES_PER_ZONE,
   defaultZoneForCardType,
   type CardZone,
   type CopyAction,
@@ -59,10 +60,8 @@ export interface ScannerDeckContext {
   deckId: string;
   deckName: string;
   zone: CardZone;
-  // Opcionales (ítem 13): el control único de agregar pasa solo
-  // deckId/deckName/zone; el editor de mazos puede seguir pasándolos.
-  enforceLimits?: boolean;
-  maxCopiesPerCard?: number;
+  enforceLimits: boolean;
+  maxCopiesPerZone: number;
 }
 
 export interface CodeSuggestion {
@@ -247,6 +246,7 @@ export function CardScannerModal({
   const [copyChoice, setCopyChoice] = useState<'none' | 'pull-from-binder'>(
     'none',
   );
+  const preselectedQtyKeyRef = useRef('');
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -580,6 +580,24 @@ export function CardScannerModal({
       cancelled = true;
     };
   }, [selectedMatch]);
+
+  // La cantidad en mazo es el total en la zona. Al vincular una carta que
+  // ya está en esa zona se preselecciona su total actual: guardar sin
+  // tocar nada nunca baja el slot ni libera copias físicas.
+  useEffect(() => {
+    if (!deckContext || !selectedMatch || !matchSummary) {
+      if (!selectedMatch) preselectedQtyKeyRef.current = '';
+      return;
+    }
+    const key = `${selectedMatch.id}:${targetZone}`;
+    if (preselectedQtyKeyRef.current === key) return;
+    preselectedQtyKeyRef.current = key;
+    const current =
+      matchSummary.usedInDecks.find((d) => d.deckId === deckContext.deckId)?.byZone[
+        targetZone
+      ] ?? 0;
+    setQuantity(Math.max(1, current));
+  }, [deckContext, selectedMatch, matchSummary, targetZone]);
 
   /** Parte del mazo destino según el tipo detectado (ítem 7).
    *  Precedencia completa: toque manual del usuario > pestaña SIDE (si
@@ -1269,15 +1287,28 @@ export function CardScannerModal({
 
   if (!open) return null;
 
-  // Límite de copias del mazo (si el contexto lo trae): con reglas
-  // activas manda maxCopiesPerCard (defecto 3); en casual no hay tope de
-  // reglas y el selector ofrece hasta 10 (más si ya había una cantidad
-  // mayor, que el selector incluye como opción).
-  const deckMaxCopies = deckContext
-    ? deckContext.enforceLimits === false
-      ? Math.max(10, quantity ?? 1)
-      : Math.max(1, deckContext.maxCopiesPerCard ?? 3)
-    : 3;
+  // Máximo 3 por zona, también en casual. Un exceso histórico se puede
+  // mantener o bajar, pero el selector no ofrece subirlo.
+  const currentQtyInZone =
+    deckContext && matchSummary
+      ? (matchSummary.usedInDecks.find((d) => d.deckId === deckContext.deckId)?.byZone[
+          targetZone
+        ] ?? 0)
+      : 0;
+  const deckMaxCopies = Math.max(
+    deckContext?.maxCopiesPerZone ?? MAX_COPIES_PER_ZONE,
+    currentQtyInZone,
+  );
+  const presentInDeck =
+    deckContext && matchSummary
+      ? (matchSummary.inDecks.find((d) => d.deckId === deckContext.deckId)?.count ?? 0)
+      : 0;
+  const otherZonesQty =
+    deckContext && matchSummary
+      ? (matchSummary.usedInDecks.find((d) => d.deckId === deckContext.deckId)?.quantity ??
+          0) - currentQtyInZone
+      : 0;
+  const missingAfterQty = Math.max(0, otherZonesQty + (quantity ?? 0) - presentInDeck);
   // En deck, con carta existente vinculada, no se guarda hasta que el
   // resumen físico haya cargado (copias disponibles / traer o no).
   const summaryPending = Boolean(deckContext && selectedMatch && !matchSummary);
@@ -1287,8 +1318,8 @@ export function CardScannerModal({
     if (quantity === null) return;
     if (summaryPending) return;
     const qty = quantity;
-    if (deckContext && deckContext.enforceLimits !== false && qty > deckMaxCopies) {
-      setErrorMsg(`Este mazo permite máximo ${deckMaxCopies} copias por carta.`);
+    if (deckContext && qty > deckMaxCopies) {
+      setErrorMsg(`En esta sección el máximo es ${MAX_COPIES_PER_ZONE} copias por carta.`);
       return;
     }
     setErrorMsg('');
@@ -1775,15 +1806,18 @@ export function CardScannerModal({
           <img src={thumbUrl} alt="Captura" className="w-24 rounded-lg border border-zinc-700" />
         )}
 
-        {/* Modo Debug */}
-        <label className="flex items-center gap-2 text-zinc-300 font-semibold">
-          <input
-            type="checkbox"
-            checked={debugMode}
-            onChange={(e) => setDebugMode(e.target.checked)}
-          />
-          Modo debug
-        </label>
+        {/* Diagnóstico colapsado: cerrado no monta canvas ni copia frames. */}
+        <details
+          onToggle={(e) => {
+            const open = e.currentTarget.open;
+            setDebugMode(open);
+            if (open) requestAnimationFrame(() => drawDebug());
+          }}
+          className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-3"
+        >
+          <summary className="min-h-11 flex items-center cursor-pointer font-semibold text-zinc-300">
+            Diagnóstico del escáner
+          </summary>
         {debugMode && (
           <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 flex flex-col gap-2 text-zinc-300">
             <div className="flex gap-2 items-start">
@@ -1804,6 +1838,7 @@ export function CardScannerModal({
             <p>Texto crudo OCR: {scan.rawOcr || '(vacío)'}</p>
           </div>
         )}
+        </details>
 
         {/* Canvases ocultos de trabajo */}
         <canvas ref={frameCanvasRef} className="hidden" />
@@ -1928,7 +1963,7 @@ export function CardScannerModal({
                     colección; solo se usan o se traen las existentes. */}
                 <p className="text-zinc-400">
                   {copyChoice === 'pull-from-binder'
-                    ? `Se moverán ${Math.min(matchSummary.inBinder, quantity ?? matchSummary.inBinder)} copia(s) desde tu colección a este mazo (las disponibles, hasta la cantidad elegida); no se crean copias nuevas.`
+                    ? `Se moverán ${Math.min(matchSummary.inBinder, missingAfterQty)} copia(s) desde tu colección a este mazo; no se crean copias nuevas.`
                     : 'No se mueve ninguna copia física: si están en otro mazo, en este quedará marcada como ausente.'}
                 </p>
               </div>
@@ -1975,7 +2010,7 @@ export function CardScannerModal({
           max={deckMaxCopies}
           label={
             deckContext
-              ? 'Copias en este mazo:'
+              ? 'Total en esta sección del mazo:'
               : selectedMatch
                 ? 'Sumar copias nuevas:'
                 : 'Copias físicas iniciales:'
@@ -1983,10 +2018,8 @@ export function CardScannerModal({
         />
         <p className="text-zinc-500">
           {deckContext
-            ? deckContext.enforceLimits === false
-              ? 'Mazo casual: sin límite de copias por carta. En tu colección no hay límite.'
-              : `En este mazo el máximo es ${deckMaxCopies} copias por carta; en tu colección no hay límite.`
-            : 'En un mazo el máximo es 3 copias por carta; en tu colección no hay límite.'}
+            ? `Máximo ${MAX_COPIES_PER_ZONE} copias por sección del mazo, también en casual. En tu colección no hay límite.`
+            : `En un mazo el máximo es ${MAX_COPIES_PER_ZONE} copias por sección; en tu colección no hay límite.`}
         </p>
         {deckContext && (
           <p className="text-zinc-500">

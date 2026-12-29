@@ -7,6 +7,7 @@ import {
   BINDER_LOCATION,
   CURRENT_BACKUP_VERSION,
   MAX_CUSTOM_AUDIO_BYTES,
+  MAX_COPIES_PER_ZONE,
   MAX_CUSTOM_AUDIO_DURATION_SEC,
   type AllowedAudioMime,
   type BackupManifest,
@@ -225,6 +226,7 @@ function validateManifestForRestore(raw: unknown): BackupManifest {
     if (c.defaultZone !== 'MAIN' && c.defaultZone !== 'EXTRA') {
       throw new Error('Zona por defecto inválida en respaldo.');
     }
+    if (cardIds.has(c.id)) throw new Error('Id de carta duplicado en respaldo.');
     cardIds.add(c.id);
   }
 
@@ -239,10 +241,16 @@ function validateManifestForRestore(raw: unknown): BackupManifest {
       throw new Error(`Nombre de mazo duplicado en respaldo: "${d.name}".`);
     }
     seenDeckKeys.add(key);
+    if (deckIds.has(d.id)) throw new Error('Id de mazo duplicado en respaldo.');
     deckIds.add(d.id);
   }
 
+  const copyIds = new Set<string>();
   for (const copy of m.physicalCopies) {
+    if (!copy || typeof copy.id !== 'string' || copyIds.has(copy.id)) {
+      throw new Error('Id de copia física duplicado o inválido en respaldo.');
+    }
+    copyIds.add(copy.id);
     if (!cardIds.has(copy.cardId)) {
       throw new Error('Copia física huérfana en respaldo.');
     }
@@ -251,7 +259,13 @@ function validateManifestForRestore(raw: unknown): BackupManifest {
     }
   }
 
+  const slotKeys = new Set<string>();
   for (const slot of m.deckSlots) {
+    const slotKey = `${slot.deckId}:${slot.cardId}:${slot.zone}`;
+    if (slotKeys.has(slotKey)) {
+      throw new Error('Slot duplicado en respaldo.');
+    }
+    slotKeys.add(slotKey);
     if (!deckIds.has(slot.deckId) || !cardIds.has(slot.cardId)) {
       throw new Error('Slot de mazo huérfano en respaldo.');
     }
@@ -358,6 +372,7 @@ export async function importBackupZip(zipBytes: Uint8Array): Promise<RestoreBack
       ...d,
       name: d.name.trim(),
       nameKey: normalizeText(d.name),
+      maxCopiesPerCard: MAX_COPIES_PER_ZONE,
     });
   }
   for (const p of manifest.physicalCopies) await tx.objectStore('physical_copies').put(p);

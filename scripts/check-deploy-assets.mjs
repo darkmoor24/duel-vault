@@ -32,6 +32,11 @@ const REQUIRED = [
     how: 'descargar desde Hugging Face (ver guia, Paso 3)',
   },
   {
+    file: 'card_catalog.json',
+    what: 'catalogo completo para crear mazos',
+    how: 'python ml/build_card_catalog.py',
+  },
+  {
     file: 'set_codes.json',
     what: 'busqueda por set code (ej. LAVD-ENS10)',
     how: 'copiar el archivo entregado a public/ml/ o correr python ml/build_set_codes.py',

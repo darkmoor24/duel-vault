@@ -5,6 +5,16 @@
 // El OCR ONNX en sí vive en scanner.worker.ts; aquí solo va el preproceso
 // y la decodificación, que no necesitan WASM.
 import { fuzzyTitleScore, levenshtein, normalizeText } from '../core/normalize';
+import { ML_BASE } from '../core/mlAssets';
+
+export { ML_BASE };
+export {
+  findSetCodeMatches,
+  normalizeCodeQuery,
+  normalizeSetCode,
+  type SetCodeEntry,
+  type SetCodeRow,
+} from '../core/normalize';
 import type { ArtHashEntry, HashMatch, RgbImage, TitleTensor } from './types';
 
 /** Marco guía de la carta: 59x86 mm (specs §4.1). */
@@ -684,11 +694,6 @@ export interface HashGallery {
   entries: ArtHashEntry[];
 }
 
-/** Base de los assets ML (public/ml/) relativa a la base de Vite: con
- *  `base: './'` es './ml/' y funciona igual en local y bajo cualquier
- *  subpath (GitHub Pages /duel-vault/). Nunca '/ml/' absoluto, que se
- *  rompería bajo un subpath. */
-export const ML_BASE = `${import.meta.env.BASE_URL}ml/`;
 
 /**
  * Carga la galería de hashes. Los assets viven en local en la máquina del
@@ -792,55 +797,4 @@ export class HybridScannerPipeline implements CardScannerPipeline {
   matchTitleFuzzy(ocrText: string, limit = 3): FuzzyTitleMatch[] {
     return matchTitleFuzzy(ocrText, this.fuzzyEntries, limit);
   }
-}
-
-/** Normaliza una consulta de código (set code o passcode): mayúsculas, sin espacios. */
-export function normalizeCodeQuery(raw: string): string {
-  return raw.trim().toUpperCase().replace(/\s+/g, '');
-}
-
-/** Fila de public/ml/set_codes.json: [set_code, card_id, english_name]. */
-export type SetCodeRow = [string, number, string];
-
-/** Entrada de set code ya cargada: `code` es el código tal como lo trae
- *  la API (ej. SR14-EN042) y `norm` su forma sin idioma. */
-export interface SetCodeEntry {
-  code: string;
-  norm: string;
-  cardId: number;
-  name: string;
-}
-
-/** Normaliza un set code quitando el segmento de idioma (2 letras tras
- *  el guion): SR14-SP042 (impreso en la carta en español) y SR14-EN042
- *  (el que trae la API) quedan igual, "SR14-042". Sin guion o sin
- *  idioma (ej. AST-000) queda tal cual. También tolera el idioma a
- *  medias mientras se escribe ("SR14-SP" -> "SR14-"). */
-export function normalizeSetCode(raw: string): string {
-  const code = normalizeCodeQuery(raw);
-  const full = /^([A-Z0-9]+)-([A-Z]{2})(.*)$/.exec(code);
-  if (full) return `${full[1]}-${full[3]}`;
-  const partial = /^([A-Z0-9]+)-([A-Z]{0,2})$/.exec(code);
-  if (partial) return `${partial[1]}-`;
-  return code;
-}
-
-/** Coincidencias de set code para una consulta ya normalizada: primero
- *  prefijo, luego "contiene", hasta `limit`. La consulta debe tener al
- *  menos 2 caracteres. */
-export function findSetCodeMatches(
-  queryNorm: string,
-  entries: SetCodeEntry[],
-  limit = 8,
-): SetCodeEntry[] {
-  if (queryNorm.length < 2) return [];
-  // Una sola pasada: primero los prefijos (en orden) y luego los que
-  // "contienen" (en orden), hasta `limit` en total.
-  const prefix: SetCodeEntry[] = [];
-  const contains: SetCodeEntry[] = [];
-  for (const e of entries) {
-    if (e.norm.startsWith(queryNorm)) prefix.push(e);
-    else if (e.norm.includes(queryNorm)) contains.push(e);
-  }
-  return [...prefix, ...contains].slice(0, limit);
 }

@@ -1,7 +1,13 @@
 import type React from 'react';
 import { SwordsIcon } from '../shell/Icons';
-import { CUBE_FACE_ROTATIONS, DieFaceSvg, type DuelSummaryStats } from './duelUi';
-import { Coin3DView, ModalBackdrop, ModalHeader, useDragToTrigger } from './duelPrimitives';
+import type { DuelSummaryStats } from './duelUi';
+import {
+  Coin3DView,
+  Dice3DView,
+  ModalBackdrop,
+  ModalHeader,
+  useDragToTrigger,
+} from './duelPrimitives';
 
 /** Shared frame for the coin / dice drag-to-throw modals: header, stage, status, hint. */
 function RandomizerShell({
@@ -104,9 +110,7 @@ export function DiceModal({
         className="coin-stage flex flex-col items-center py-5 px-10 touch-none cursor-grab active:cursor-grabbing select-none"
       >
         <div
-          className={`coin-drag-rig dice-drag-transform flex flex-col items-center ${
-            dragging ? 'drag-no-transition' : ''
-          }`}
+          className="coin-drag-rig dice-drag-transform flex flex-col items-center"
           style={
             {
               '--drag-x': `${offset.x}px`,
@@ -114,25 +118,11 @@ export function DiceModal({
             } as React.CSSProperties
           }
         >
-          <div
-            className={`dice-cube-3d dice-cube-transform ${dragging ? 'drag-no-transition' : ''}`}
-            style={
-              {
-                '--cube-rot-x': `${diceRollKey * 360 - offset.y * 1.4}deg`,
-                '--cube-rot-y': `${diceRollKey * 360 + offset.x * 1.4}deg`,
-                '--cube-face-rot': CUBE_FACE_ROTATIONS[diceValue] ?? CUBE_FACE_ROTATIONS[1],
-              } as React.CSSProperties
-            }
-          >
-            {[1, 2, 3, 4, 5, 6].map((face) => (
-              <div key={face} className={`dice-cube-face dice-face-${face}`}>
-                <DieFaceSvg value={face} />
-              </div>
-            ))}
-          </div>
-          <div
-            key={`sh-${diceRollKey}`}
-            className="w-14 h-2.5 rounded-full bg-zinc-400/30 blur-[2px] mt-5 animate-dice-shadow"
+          <Dice3DView
+            value={diceValue}
+            rollKey={diceRollKey}
+            dragOffset={offset}
+            dragging={dragging}
           />
         </div>
       </div>

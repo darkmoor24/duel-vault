@@ -26,6 +26,8 @@ export interface AddCardDeckContext {
   deckId: string;
   deckName: string;
   zone: CardZone;
+  enforceLimits: boolean;
+  maxCopiesPerZone: number;
 }
 
 /**
@@ -82,7 +84,7 @@ export function AddCardControls({
   onSaved,
   className,
 }: {
-  deckContext?: { deckId: string; deckName: string; zone: CardZone };
+  deckContext?: AddCardDeckContext;
   onSaved: () => void;
   className?: string;
 }) {
@@ -246,29 +248,26 @@ export function AddCardControls({
             if (ownedPhysically) {
               physicalNote = ' Las copias físicas ya estaban en este mazo.';
             }
-          } else if (summary.inBinder >= missingPhysical) {
-            await setDeckSlot(deckContext.deckId, existing.id, targetZone, finalQty, {
-              type: 'pull-from-binder',
-              count: missingPhysical,
-            });
-            physicalNote = ` Se trajeron ${missingPhysical} copia(s) física(s) desde tu colección.`;
-          } else if (summary.inBinder === 0) {
-            await setDeckSlot(deckContext.deckId, existing.id, targetZone, finalQty, {
-              type: 'add-new-copies',
-              count: missingPhysical,
-            });
-            physicalNote = ` Se registraron ${missingPhysical} copia(s) física(s) nueva(s) en este mazo.`;
           } else {
-            // Hay algunas en la colección pero no alcanzan: se jalan esas
-            // y se registran solo las faltantes (sin crear de más).
-            await setDeckSlot(deckContext.deckId, existing.id, targetZone, finalQty, {
-              type: 'pull-from-binder',
-              count: summary.inBinder,
-            });
-            const created = missingPhysical - summary.inBinder;
-            await addPhysicalCopies(existing.id, created, deckContext.deckId);
-            physicalNote =
-              ` Se trajeron ${summary.inBinder} copia(s) desde tu colección y se registraron ${created} nueva(s) en este mazo.`;
+            // Una sola transacción: trae las de colección y registra solo
+            // las faltantes. El aviso usa los conteos reales del núcleo.
+            const result = await setDeckSlot(
+              deckContext.deckId,
+              existing.id,
+              targetZone,
+              finalQty,
+              { type: 'pull-or-create', count: missingPhysical },
+            );
+            const parts: string[] = [];
+            if (result.pulledFromBinder > 0) {
+              parts.push(`se trajeron ${result.pulledFromBinder} desde tu colección`);
+            }
+            if (result.createdInDeck > 0) {
+              parts.push(`se registraron ${result.createdInDeck} nueva(s)`);
+            }
+            physicalNote = parts.length
+              ? ` Copias físicas en este mazo: ${parts.join(' y ')}.`
+              : ' Las copias físicas ya estaban en este mazo.';
           }
 
           setNotice(

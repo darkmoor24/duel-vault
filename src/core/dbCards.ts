@@ -7,6 +7,7 @@ import {
 import {
   BINDER_LOCATION,
   type CardRecord,
+  type CardZone,
   type DefaultCardZone,
   type FuzzyCardIndexEntry,
   type FuzzySearchMatch,
@@ -16,10 +17,12 @@ import {
   assertCardExists,
   assertDeckExists,
   assertIntegerAtLeast,
+  assertPhysicalCapacity,
   broadcast,
   bumpChangesInTx,
   deleteAllByIndex,
   getDb,
+  getDeckPhysicalNeedInTx,
   getFuzzyCache,
   getOrCreate,
   moveCopiesTo,
@@ -88,7 +91,7 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
   const targetDeckId = input.copyLocationDeckId ?? BINDER_LOCATION;
 
   const tx = db.transaction(
-    ['cards', 'card_media', 'physical_copies', 'decks', 'app_state'],
+    ['cards', 'card_media', 'physical_copies', 'decks', 'deck_slots', 'app_state'],
     'readwrite',
   );
   const cardsStore = tx.objectStore('cards');
@@ -122,6 +125,23 @@ export async function upsertCard(input: UpsertCardInput): Promise<CardRecord> {
   for (const term of allTerms) {
     await assertTermFree(nameIdx, term);
     await assertTermFree(aliasIdx, term);
+  }
+
+  // Si las copias nuevas van a un mazo, deben caber en lo que su lista
+  // necesita. Se valida antes de escribir carta/media: cero parciales.
+  if (addCopies > 0 && targetDeckId !== BINDER_LOCATION) {
+    const deck = await assertDeckExists(
+      tx.objectStore('decks'),
+      targetDeckId,
+      'El mazo destino seleccionado no existe.',
+    );
+    const need = await getDeckPhysicalNeedInTx(
+      tx.objectStore('deck_slots').index('by-deck'),
+      tx.objectStore('physical_copies').index('by-card-location'),
+      targetDeckId,
+      cardId,
+    );
+    assertPhysicalCapacity(need, addCopies, deck.name);
   }
 
   const record: CardRecord = {
@@ -249,7 +269,12 @@ export interface CardPhysicalSummary {
   totalCopies: number;
   inBinder: number;
   inDecks: Array<{ deckId: string; deckName: string; count: number }>;
-  usedInDecks: Array<{ deckId: string; deckName: string; quantity: number }>;
+  usedInDecks: Array<{
+    deckId: string;
+    deckName: string;
+    quantity: number;
+    byZone: Record<CardZone, number>;
+  }>;
 }
 
 export async function getCardPhysicalSummary(cardId: string): Promise<CardPhysicalSummary> {
@@ -277,8 +302,15 @@ export async function getCardPhysicalSummary(cardId: string): Promise<CardPhysic
   }
 
   const slotQtyByDeck = new Map<string, number>();
+  const slotQtyByDeckZone = new Map<string, Record<CardZone, number>>();
   for (const slot of slots) {
     slotQtyByDeck.set(slot.deckId, (slotQtyByDeck.get(slot.deckId) ?? 0) + slot.quantity);
+    const byZone = getOrCreate(slotQtyByDeckZone, slot.deckId, () => ({
+      MAIN: 0,
+      EXTRA: 0,
+      SIDE: 0,
+    }));
+    byZone[slot.zone] += slot.quantity;
   }
 
   return {
@@ -296,6 +328,7 @@ export async function getCardPhysicalSummary(cardId: string): Promise<CardPhysic
         deckId,
         deckName: deckNames.get(deckId) ?? 'Otro mazo',
         quantity,
+        byZone: slotQtyByDeckZone.get(deckId) ?? { MAIN: 0, EXTRA: 0, SIDE: 0 },
       }))
       .sort((a, b) => a.deckName.localeCompare(b.deckName)),
   };
@@ -309,10 +342,24 @@ export async function addPhysicalCopies(
   assertIntegerAtLeast(count, 1, 'La cantidad de copias a agregar debe ser >= 1.');
   const db = await getDb();
   const now = Date.now();
-  const tx = db.transaction(['cards', 'decks', 'physical_copies', 'app_state'], 'readwrite');
+  const tx = db.transaction(
+    ['cards', 'decks', 'deck_slots', 'physical_copies', 'app_state'],
+    'readwrite',
+  );
   await assertCardExists(tx.objectStore('cards'), cardId);
   if (locationDeckId !== BINDER_LOCATION) {
-    await assertDeckExists(tx.objectStore('decks'), locationDeckId, 'El mazo destino no existe.');
+    const deck = await assertDeckExists(
+      tx.objectStore('decks'),
+      locationDeckId,
+      'El mazo destino no existe.',
+    );
+    const need = await getDeckPhysicalNeedInTx(
+      tx.objectStore('deck_slots').index('by-deck'),
+      tx.objectStore('physical_copies').index('by-card-location'),
+      locationDeckId,
+      cardId,
+    );
+    assertPhysicalCapacity(need, count, deck.name);
   }
   const copiesStore = tx.objectStore('physical_copies');
   for (let i = 0; i < count; i++) {
@@ -356,18 +403,30 @@ export async function movePhysicalCopies(
 
   const db = await getDb();
   const now = Date.now();
-  const tx = db.transaction(['decks', 'physical_copies', 'app_state'], 'readwrite');
-  if (toDeckId !== BINDER_LOCATION) {
-    await assertDeckExists(tx.objectStore('decks'), toDeckId, 'El mazo destino no existe.');
-  }
+  const tx = db.transaction(['decks', 'deck_slots', 'physical_copies', 'app_state'], 'readwrite');
   const copiesStore = tx.objectStore('physical_copies');
   const candidates = await copiesStore.index('by-card-location').getAll([cardId, fromDeckId]);
-  const toMove = Math.min(count, candidates.length);
-  await moveCopiesTo(copiesStore, candidates, toMove, toDeckId, now);
-  if (toMove > 0) {
-    await bumpChangesInTx(tx.objectStore('app_state'));
+  if (count > candidates.length) {
+    throw new Error(
+      `Solo hay ${candidates.length} copia(s) en el origen; no se pueden mover ${count}.`,
+    );
   }
+  if (toDeckId !== BINDER_LOCATION) {
+    const deck = await assertDeckExists(
+      tx.objectStore('decks'),
+      toDeckId,
+      'El mazo destino no existe.',
+    );
+    const need = await getDeckPhysicalNeedInTx(
+      tx.objectStore('deck_slots').index('by-deck'),
+      copiesStore.index('by-card-location'),
+      toDeckId,
+      cardId,
+    );
+    assertPhysicalCapacity(need, count, deck.name);
+  }
+  await moveCopiesTo(copiesStore, candidates, count, toDeckId, now);
+  await bumpChangesInTx(tx.objectStore('app_state'));
   await tx.done;
-  return toMove;
+  return count;
 }
-

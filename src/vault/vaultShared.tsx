@@ -109,9 +109,9 @@ export const MAX_CUSTOM_COPIES = 999;
  *   (`maxCollection`, máximo 999); vacío o inválido reporta
  *   `onChange(null)` y muestra el error, para que quien guarda bloquee
  *   el guardado mientras `value` sea `null`.
- * - `deck`: 1..`max` (por defecto 3). Si `value` supera `max` (mazo casual
- *   con más copias de las habituales) ese valor se incluye como opción
- *   para no perderlo ni obligar a bajarlo.
+ * - `deck`: total en una zona, 1..`max` (por defecto 3). Si `value`
+ *   supera `max` (exceso histórico) ese valor se incluye como opción
+ *   para mantenerlo o bajarlo, sin ofrecer cantidades mayores.
  */
 export function CopyQuantitySelector({
   mode,

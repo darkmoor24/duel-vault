@@ -178,3 +178,51 @@ export function generateId(): string {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'));
   return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10, 16).join('')}`;
 }
+
+
+/** Normaliza una consulta de código (set code o passcode): mayúsculas, sin espacios. */
+export function normalizeCodeQuery(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+/** Fila de public/ml/set_codes.json: [set_code, card_id, english_name]. */
+export type SetCodeRow = [string, number, string];
+
+/** Entrada de set code ya cargada: `code` es el código tal como lo trae
+ *  la fuente (ej. SR14-EN042) y `norm` su forma sin idioma. */
+export interface SetCodeEntry {
+  code: string;
+  norm: string;
+  cardId: number;
+  name: string;
+}
+
+/** Normaliza un set code quitando el segmento de idioma (2 letras tras
+ *  el guion): SR14-SP042 (impreso en la carta en español) y SR14-EN042
+ *  quedan igual, "SR14-042". Sin guion o sin idioma (ej. AST-000) queda
+ *  tal cual. También tolera el idioma a medias ("SR14-SP" -> "SR14-"). */
+export function normalizeSetCode(raw: string): string {
+  const code = normalizeCodeQuery(raw);
+  const full = /^([A-Z0-9]+)-([A-Z]{2})(.*)$/.exec(code);
+  if (full) return `${full[1]}-${full[3]}`;
+  const partial = /^([A-Z0-9]+)-([A-Z]{0,2})$/.exec(code);
+  if (partial) return `${partial[1]}-`;
+  return code;
+}
+
+/** Coincidencias de set code para una consulta ya normalizada: primero
+ *  prefijo, luego "contiene", hasta `limit`. Mínimo 2 caracteres. */
+export function findSetCodeMatches(
+  queryNorm: string,
+  entries: readonly SetCodeEntry[],
+  limit = 8,
+): SetCodeEntry[] {
+  if (queryNorm.length < 2) return [];
+  const prefix: SetCodeEntry[] = [];
+  const contains: SetCodeEntry[] = [];
+  for (const e of entries) {
+    if (e.norm.startsWith(queryNorm)) prefix.push(e);
+    else if (e.norm.includes(queryNorm)) contains.push(e);
+  }
+  return [...prefix, ...contains].slice(0, limit);
+}

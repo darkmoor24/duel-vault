@@ -1,8 +1,15 @@
-import type { DuelAudioSettings, DuelSessionState } from '../core/types';
+import type {
+  DuelAudioSettings,
+  DuelSessionState,
+  DuelSnapshotState,
+  DuelTimerState,
+} from '../core/types';
+import { defaultDuelSession } from '../core/db';
 import {
   applyReset,
   loadDuelAudioFastSync,
-  loadDuelSessionFastSync,
+  loadDuelSnapshotFastSync,
+  resetTimer,
 } from './engine';
 import {
   loadDuelLayout,
@@ -28,6 +35,9 @@ export interface DuelStoreState {
   layout: DuelLayoutPrefs;
   duelActive: boolean;
   initialDrawOpen: boolean;
+  playerTimers: [DuelTimerState, DuelTimerState];
+  snapshotSavedAt: number;
+  restoredTimersPaused: boolean;
   summaryOpen: boolean;
   toolsOpen: boolean;
   activeModal: ActiveDuelModal | null;
@@ -45,6 +55,10 @@ export type DuelAction =
   | { type: 'LAYOUT_SET'; layout: DuelLayoutPrefs }
   | { type: 'DUEL_ACTIVE_SET'; active: boolean }
   | { type: 'INITIAL_DRAW_SET'; open: boolean }
+  | { type: 'PLAYER_TIMERS_SET'; timers: [DuelTimerState, DuelTimerState] }
+  | { type: 'SNAPSHOT_SAVED_AT_SET'; savedAt: number }
+  | { type: 'SNAPSHOT_RESTORE'; snapshot: DuelSnapshotState }
+  | { type: 'RESTORED_TIMERS_PAUSED_SET'; paused: boolean }
   | { type: 'SUMMARY_SET'; open: boolean }
   | { type: 'TOOLS_SET'; open: boolean }
   | { type: 'MODAL_OPEN'; modal: ActiveDuelModal }
@@ -60,13 +74,29 @@ export type DuelAction =
   | { type: 'AUDIO_MSG_SET'; msg: string };
 
 export function createInitialDuelStoreState(): DuelStoreState {
-  const loaded = loadDuelSessionFastSync();
+  const snapshot = loadDuelSnapshotFastSync();
+  const loaded = snapshot?.session;
+  const restoreActive = Boolean(snapshot?.duelActive && loaded);
+  const session =
+    restoreActive && loaded
+      ? loaded
+      : { ...applyReset(loaded ?? defaultDuelSession()), history: [] };
+  const baseTimer = resetTimer(session.timer, session.timer.durationSec);
   return {
-    session: { ...applyReset(loaded), history: [] },
+    session,
     audio: loadDuelAudioFastSync(),
     layout: loadDuelLayout(),
-    duelActive: false,
-    initialDrawOpen: false,
+    duelActive: restoreActive,
+    initialDrawOpen: Boolean(
+      restoreActive &&
+        snapshot?.initialDrawOpen &&
+        session.turn.number === 1 &&
+        session.turn.phase === 'DP',
+    ),
+    playerTimers:
+      restoreActive && snapshot ? snapshot.playerTimers : [baseTimer, { ...baseTimer }],
+    snapshotSavedAt: snapshot?.savedAt ?? 0,
+    restoredTimersPaused: Boolean(restoreActive && snapshot?.timersWereRunning),
     summaryOpen: false,
     toolsOpen: false,
     activeModal: null,
@@ -95,6 +125,32 @@ export function duelReducer(state: DuelStoreState, action: DuelAction): DuelStor
       return { ...state, duelActive: action.active };
     case 'INITIAL_DRAW_SET':
       return { ...state, initialDrawOpen: action.open };
+    case 'PLAYER_TIMERS_SET':
+      return { ...state, playerTimers: action.timers };
+    case 'SNAPSHOT_SAVED_AT_SET':
+      return { ...state, snapshotSavedAt: action.savedAt };
+    case 'SNAPSHOT_RESTORE':
+      return {
+        ...state,
+        session: action.snapshot.session,
+        duelActive: action.snapshot.duelActive,
+        initialDrawOpen: Boolean(
+          action.snapshot.duelActive &&
+            action.snapshot.initialDrawOpen &&
+            action.snapshot.session.turn.number === 1 &&
+            action.snapshot.session.turn.phase === 'DP',
+        ),
+        playerTimers: action.snapshot.playerTimers,
+        snapshotSavedAt: action.snapshot.savedAt,
+        restoredTimersPaused: Boolean(
+          action.snapshot.duelActive && action.snapshot.timersWereRunning,
+        ),
+        activeModal: null,
+        summaryOpen: false,
+        toolsOpen: false,
+      };
+    case 'RESTORED_TIMERS_PAUSED_SET':
+      return { ...state, restoredTimersPaused: action.paused };
     case 'SUMMARY_SET':
       return { ...state, summaryOpen: action.open };
     case 'TOOLS_SET':

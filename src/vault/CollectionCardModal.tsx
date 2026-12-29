@@ -140,12 +140,19 @@ export function CollectionCardModal({
   const destinationName = destinationIsDeck
     ? (deckOptions.find((d) => d.id === moveTo)?.name ?? 'el mazo destino')
     : 'tu colección';
-  // Al deck van máximo 3 copias; a la colección, todas las disponibles
-  // (selector modo colección con tope, no un botón por número).
-  const moveMax = destinationIsDeck ? Math.min(3, availableFrom) : availableFrom;
   const destinationPhysical = destinationIsDeck
     ? (detailSummary?.inDecks.find((d) => d.deckId === moveTo)?.count ?? 0)
     : 0;
+  const destinationNeeded = destinationIsDeck
+    ? (detailSummary?.usedInDecks.find((d) => d.deckId === moveTo)?.quantity ?? 0)
+    : 0;
+  const destinationMissing = Math.max(0, destinationNeeded - destinationPhysical);
+  // A un mazo solo entran las copias que su lista necesita y aún faltan
+  // (puede ser más de 3 si pide 3 en Main y 3 en Side). A la colección
+  // pueden volver todas las disponibles.
+  const moveMax = destinationIsDeck
+    ? Math.min(destinationMissing, availableFrom)
+    : availableFrom;
 
   // Tras mover (o al refrescar el resumen) la cantidad elegida puede quedar
   // por encima de lo disponible: se reinicia en vez de ofrecer de más.
@@ -209,7 +216,7 @@ export function CollectionCardModal({
 
   const quantityInvalid = !editingId && initialCopies === null;
   const moveDisabled =
-    moving || moveFrom === moveTo || availableFrom < 1 || moveQty === null;
+    moving || moveFrom === moveTo || availableFrom < 1 || moveMax < 1 || moveQty === null;
 
   return (
     <ModalOverlay className="bg-black/80 items-center p-3 sm:p-4" onClose={onClose}>
@@ -310,7 +317,7 @@ export function CollectionCardModal({
               mode="deck"
               value={initialCopies}
               onChange={setInitialCopies}
-              label="Copias en el mazo"
+              label="Total en esta sección (máx. 3)"
             />
             <label className="flex items-start gap-2.5 min-h-11 cursor-pointer">
               <input
@@ -425,21 +432,21 @@ export function CollectionCardModal({
                   Disponibles en el origen: {availableFrom}. Solo se mueven copias
                   físicas; la lista de cartas de los mazos no cambia.
                 </p>
-                {destinationIsDeck && destinationPhysical >= 3 && (
+                {destinationIsDeck && (
                   <p role="status" className="text-amber-300 font-medium">
-                    Ojo: {destinationName} ya tiene {destinationPhysical} copias físicas
-                    de esta carta (el máximo habitual por mazo es 3). Mover más las
-                    dejará por encima de ese máximo.
+                    {destinationNeeded === 0
+                      ? `${destinationName} no tiene esta carta en su lista; primero agrégala al mazo y luego mueve las copias físicas.`
+                      : `${destinationName} necesita ${destinationNeeded} copia(s), ya tiene ${destinationPhysical} y faltan ${destinationMissing}. Solo se pueden mover las que faltan.`}
                   </p>
                 )}
-                {availableFrom > 0 ? (
+                {availableFrom > 0 && moveMax > 0 ? (
                   destinationIsDeck ? (
                     <CopyQuantitySelector
-                      mode="deck"
+                      mode="collection"
                       value={moveQty}
                       onChange={setMoveQty}
                       label="Cantidad a mover"
-                      max={moveMax}
+                      maxCollection={moveMax}
                     />
                   ) : (
                     <CopyQuantitySelector
@@ -451,7 +458,9 @@ export function CollectionCardModal({
                     />
                   )
                 ) : (
-                  <p className="text-zinc-400">No hay copias disponibles en el origen.</p>
+                  <p className="text-zinc-400">{destinationIsDeck && destinationMissing === 0
+                    ? 'Este mazo ya tiene las copias que necesita.'
+                    : 'No hay copias disponibles en el origen.'}</p>
                 )}
                 {moveFrom === moveTo && (
                   <p className="text-zinc-400">

@@ -12,6 +12,15 @@ export type DefaultCardZone = 'MAIN' | 'EXTRA';
 /** Mínimo de cartas en Main Deck para que un deck sea válido/listo. */
 export const MIN_MAIN_DECK_CARDS = 40;
 
+/** Máximo de copias de una carta en cada zona, por separado. */
+export const MAX_COPIES_PER_ZONE = 3;
+
+export const CARD_ZONE_LABELS: Record<CardZone, string> = {
+  MAIN: 'Main Deck',
+  EXTRA: 'Extra Deck',
+  SIDE: 'Side Deck',
+};
+
 /**
  * Zona por defecto según el tipo de carta (ítem 7): Fusion, Synchro, Xyz y
  * Link van al Extra Deck (también combinados con Pendulum); todo lo demás
@@ -137,6 +146,19 @@ export interface DuelSessionState {
   timer: DuelTimerState;
 }
 
+/** Foto completa del duelo en curso para sobrevivir reinicio/cierre.
+ * Los relojes se guardan congelados: al restaurar quedan pausados y el
+ * tiempo con el celular apagado no se descuenta. */
+export interface DuelSnapshotState {
+  version: 1;
+  savedAt: number;
+  session: DuelSessionState;
+  duelActive: boolean;
+  initialDrawOpen: boolean;
+  playerTimers: [DuelTimerState, DuelTimerState];
+  timersWereRunning: boolean;
+}
+
 export interface DuelAudioSettings {
   damageMode: 'custom' | 'synth';
   damagePreset: string;
@@ -166,7 +188,11 @@ export interface LicenseState {
 }
 
 export type AppStateEntry =
-  | { key: 'duel_session'; value: DuelSessionState; updatedAt: number }
+  | {
+      key: 'duel_session';
+      value: DuelSessionState | DuelSnapshotState;
+      updatedAt: number;
+    }
   | { key: 'duel_audio'; value: DuelAudioSettings; updatedAt: number }
   | { key: 'meta'; value: MetaState; updatedAt: number }
   | { key: 'license'; value: LicenseState; updatedAt: number };
@@ -242,7 +268,9 @@ export interface FuzzySearchMatch {
 export type CopyAction =
   | { type: 'none' }
   | { type: 'add-new-copies'; count: number }
-  | { type: 'pull-from-binder'; count: number };
+  | { type: 'pull-from-binder'; count: number }
+  | { type: 'move-from-deck'; fromDeckId: string; count: number }
+  | { type: 'pull-or-create'; count: number };
 
 export interface BackupManifest {
   backupVersion: number;

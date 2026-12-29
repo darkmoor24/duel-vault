@@ -1,4 +1,4 @@
-import { defaultDuelSession, setAppState } from '../core/db';
+import { defaultDuelSession, getAppState, setAppState } from '../core/db';
 import { generateId } from '../core/normalize';
 import {
   MAX_HISTORY_ENTRIES,
@@ -9,6 +9,7 @@ import {
   type DuelPhase,
   type DuelPlayerState,
   type DuelSessionState,
+  type DuelSnapshotState,
   type DuelTimerState,
 } from '../core/types';
 
@@ -407,8 +408,11 @@ export function setTimerEnabled(
 function parseStoredPlayer(raw: unknown, fallback: DuelPlayerState): DuelPlayerState {
   const p = (raw ?? {}) as Partial<DuelPlayerState>;
   return {
-    lp: clampLp(p.lp ?? 8000),
-    barColor: p.barColor || fallback.barColor,
+    lp: clampLp(typeof p.lp === 'number' ? p.lp : 8000),
+    barColor:
+      typeof p.barColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(p.barColor)
+        ? p.barColor
+        : fallback.barColor,
     ...(typeof p.name === 'string' && p.name.trim()
       ? { name: p.name.trim().slice(0, 20) }
       : {}),
@@ -423,25 +427,201 @@ function parseStoredPlayer(raw: unknown, fallback: DuelPlayerState): DuelPlayerS
   };
 }
 
+function parseStoredTimer(raw: unknown, fallback: DuelTimerState): DuelTimerState {
+  const timer = (raw ?? {}) as Partial<DuelTimerState>;
+  const durationSec =
+    typeof timer.durationSec === 'number' && Number.isFinite(timer.durationSec)
+      ? Math.max(1, Math.trunc(timer.durationSec))
+      : fallback.durationSec;
+  const accumulatedMs =
+    typeof timer.accumulatedMs === 'number' && Number.isFinite(timer.accumulatedMs)
+      ? Math.max(0, Math.trunc(timer.accumulatedMs))
+      : 0;
+  return {
+    enabled: timer.enabled === true,
+    durationSec,
+    // Al restaurar siempre pausado: el reinicio no se come el reloj.
+    anchorMs: null,
+    accumulatedMs: Math.min(accumulatedMs, durationSec * 1000),
+    running: false,
+  };
+}
+
+function parseStoredTurn(raw: unknown, fallback: DuelSessionState['turn']): DuelSessionState['turn'] {
+  const turn = (raw ?? {}) as Partial<DuelSessionState['turn']>;
+  return {
+    number:
+      typeof turn.number === 'number' && Number.isFinite(turn.number)
+        ? Math.max(1, Math.trunc(turn.number))
+        : fallback.number,
+    activePlayer: turn.activePlayer === 1 ? 1 : 0,
+    phase: DUEL_PHASES.includes(turn.phase as DuelPhase)
+      ? (turn.phase as DuelPhase)
+      : fallback.phase,
+  };
+}
+
+function parseStoredHistory(raw: unknown): DuelHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: DuelHistoryEntry[] = [];
+  for (const item of raw.slice(-MAX_HISTORY_ENTRIES)) {
+    const entry = (item ?? {}) as Partial<DuelHistoryEntry>;
+    if (
+      typeof entry.id !== 'string' ||
+      !['damage', 'heal', 'halve', 'reset'].includes(entry.type ?? '') ||
+      !(entry.player === 0 || entry.player === 1 || entry.player === 'both') ||
+      !Array.isArray(entry.before) ||
+      entry.before.length !== 2 ||
+      !Array.isArray(entry.after) ||
+      entry.after.length !== 2
+    ) {
+      continue;
+    }
+    entries.push({
+      id: entry.id,
+      type: entry.type as DuelHistoryEntry['type'],
+      player: entry.player,
+      before: [clampLp(Number(entry.before[0])), clampLp(Number(entry.before[1]))],
+      after: [clampLp(Number(entry.after[0])), clampLp(Number(entry.after[1]))],
+      turnNumber:
+        typeof entry.turnNumber === 'number' && Number.isFinite(entry.turnNumber)
+          ? Math.max(1, Math.trunc(entry.turnNumber))
+          : 1,
+      phase: DUEL_PHASES.includes(entry.phase as DuelPhase)
+        ? (entry.phase as DuelPhase)
+        : 'DP',
+      timestamp:
+        typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)
+          ? entry.timestamp
+          : 0,
+    });
+  }
+  return entries;
+}
+
+export function parseDuelSession(raw: unknown): DuelSessionState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as Partial<DuelSessionState>;
+  if (!Array.isArray(parsed.players) || parsed.players.length !== 2) return null;
+  const base = defaultDuelSession();
+  return {
+    players: [
+      parseStoredPlayer(parsed.players[0], base.players[0]),
+      parseStoredPlayer(parsed.players[1], base.players[1]),
+    ],
+    turn: parseStoredTurn(parsed.turn, base.turn),
+    history: parseStoredHistory(parsed.history),
+    timer: parseStoredTimer(parsed.timer, base.timer),
+  };
+}
+
+function freezeTimer(timer: DuelTimerState, nowMs: number): DuelTimerState {
+  const paused = pauseTimer(timer, nowMs);
+  return { ...paused, running: false, anchorMs: null };
+}
+
+export function createDuelSnapshot(
+  input: {
+    session: DuelSessionState;
+    duelActive: boolean;
+    initialDrawOpen: boolean;
+    playerTimers: [DuelTimerState, DuelTimerState];
+  },
+  nowMs = Date.now(),
+): DuelSnapshotState {
+  return {
+    version: 1,
+    savedAt: nowMs,
+    session: { ...input.session, timer: freezeTimer(input.session.timer, nowMs) },
+    duelActive: input.duelActive,
+    initialDrawOpen: input.duelActive && input.initialDrawOpen,
+    playerTimers: [
+      freezeTimer(input.playerTimers[0], nowMs),
+      freezeTimer(input.playerTimers[1], nowMs),
+    ],
+    timersWereRunning:
+      input.session.timer.running ||
+      input.playerTimers[0].running ||
+      input.playerTimers[1].running,
+  };
+}
+
+/** Acepta la foto nueva y sesiones viejas sin duelActive/timers. */
+export function parseDuelSnapshot(
+  raw: unknown,
+  fallbackSavedAt = 0,
+): DuelSnapshotState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if ('session' in record) {
+    const session = parseDuelSession(record.session);
+    if (!session) return null;
+    const rawTimers = Array.isArray(record.playerTimers) ? record.playerTimers : [];
+    return {
+      version: 1,
+      savedAt:
+        typeof record.savedAt === 'number' && Number.isFinite(record.savedAt)
+          ? record.savedAt
+          : fallbackSavedAt,
+      session,
+      duelActive: record.duelActive === true,
+      initialDrawOpen: record.duelActive === true && record.initialDrawOpen === true,
+      playerTimers: [
+        parseStoredTimer(rawTimers[0], session.timer),
+        parseStoredTimer(rawTimers[1], session.timer),
+      ],
+      timersWereRunning: record.timersWereRunning === true,
+    };
+  }
+  const session = parseDuelSession(raw);
+  if (!session) return null;
+  const baseTimer = { ...session.timer, accumulatedMs: 0, running: false, anchorMs: null };
+  return {
+    version: 1,
+    savedAt: fallbackSavedAt,
+    session,
+    duelActive: false,
+    initialDrawOpen: false,
+    playerTimers: [baseTimer, { ...baseTimer }],
+    timersWereRunning: false,
+  };
+}
+
+export function shouldRestoreDuelSnapshot(
+  candidate: DuelSnapshotState | null,
+  currentSavedAt: number,
+  hasLocalChanges: boolean,
+): candidate is DuelSnapshotState {
+  return Boolean(candidate && !hasLocalChanges && candidate.savedAt > currentSavedAt);
+}
+
+export function loadDuelSnapshotFastSync(): DuelSnapshotState | null {
+  if (typeof globalThis.localStorage === 'undefined') return null;
+  try {
+    const rawV2 = globalThis.localStorage.getItem(SESSION_LS_KEY);
+    if (rawV2) return parseDuelSnapshot(JSON.parse(rawV2) as unknown);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function loadDuelSnapshotFromIdb(): Promise<DuelSnapshotState | null> {
+  try {
+    const entry = await getAppState('duel_session');
+    if (!entry) return null;
+    return parseDuelSnapshot(entry.value, entry.updatedAt);
+  } catch {
+    return null;
+  }
+}
+
 export function loadDuelSessionFastSync(): DuelSessionState {
+  const snapshot = loadDuelSnapshotFastSync();
+  if (snapshot) return snapshot.session;
   const base = defaultDuelSession();
   if (typeof globalThis.localStorage === 'undefined') return base;
   try {
-    const rawV2 = globalThis.localStorage.getItem(SESSION_LS_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<DuelSessionState>;
-      if (Array.isArray(parsed.players) && parsed.players.length === 2) {
-        return {
-          players: [
-            parseStoredPlayer(parsed.players[0], base.players[0]),
-            parseStoredPlayer(parsed.players[1], base.players[1]),
-          ],
-          turn: parsed.turn ?? base.turn,
-          history: Array.isArray(parsed.history) ? parsed.history.slice(-MAX_HISTORY_ENTRIES) : [],
-          timer: parsed.timer ? { ...base.timer, ...parsed.timer } : base.timer,
-        };
-      }
-    }
     const rawV1 = globalThis.localStorage.getItem(V1_LS_KEY);
     if (rawV1) {
       const parsedV1 = JSON.parse(rawV1) as { lp?: unknown[]; colors?: unknown[] };
@@ -473,13 +653,38 @@ export function loadDuelAudioFastSync(): DuelAudioSettings {
   return { ...DEFAULT_DUEL_AUDIO };
 }
 
-export function persistDuelSessionFaultTolerant(session: DuelSessionState): void {
+export function persistDuelSnapshotFaultTolerant(snapshot: DuelSnapshotState): void {
   try {
-    globalThis.localStorage?.setItem(SESSION_LS_KEY, JSON.stringify(session));
+    globalThis.localStorage?.setItem(SESSION_LS_KEY, JSON.stringify(snapshot));
   } catch {
-    // Quota/private mode fallback
+    // Quota/private mode fallback; IndexedDB sigue siendo la segunda copia.
   }
-  void setAppState({ key: 'duel_session', value: session, updatedAt: Date.now() }).catch(() => {});
+  void setAppState({
+    key: 'duel_session',
+    value: snapshot,
+    updatedAt: snapshot.savedAt,
+  }).catch(() => {});
+}
+
+export function persistDuelSessionFaultTolerant(session: DuelSessionState): void {
+  const baseTimer = { ...session.timer, accumulatedMs: 0 };
+  persistDuelSnapshotFaultTolerant(
+    createDuelSnapshot({
+      session,
+      duelActive: false,
+      initialDrawOpen: false,
+      playerTimers: [baseTimer, { ...baseTimer }],
+    }),
+  );
+}
+
+/** Pide almacenamiento persistente sin bloquear ni mostrar fricción. */
+export function requestPersistentStorage(): void {
+  try {
+    void globalThis.navigator?.storage?.persist?.().catch(() => false);
+  } catch {
+    // Navegador sin Storage API: localStorage + IndexedDB siguen igual.
+  }
 }
 
 export function persistDuelAudioFaultTolerant(audio: DuelAudioSettings): void {

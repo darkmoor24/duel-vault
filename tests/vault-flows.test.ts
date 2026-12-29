@@ -47,9 +47,8 @@ describe('vault query, movement, and audio helpers', () => {
       name: 'Ash Blossom',
       mediaBlob: jpg,
       addPhysicalCopies: 2,
-      copyLocationDeckId: deckA.id,
     });
-    await setDeckSlot(deckA.id, card.id, 'MAIN', 2);
+    await setDeckSlot(deckA.id, card.id, 'MAIN', 2, { type: 'pull-from-binder', count: 2 });
     await setDeckSlot(deckB.id, card.id, 'MAIN', 3);
 
     await addPhysicalCopies(card.id, 2, BINDER_LOCATION);
@@ -137,7 +136,7 @@ describe('addNewCardToDeck (ítems 12/13: carta nueva a un mazo, atómico)', () 
 
   it('límite excedido: no crea carta, copias ni slot', async () => {
     const deck = await createDeck('Reglas', { enforceLimits: true, maxCopiesPerCard: 3 });
-    // quantity 4 > maxCopiesPerCard 3 (cross-zone de carta nueva = quantity).
+    // quantity 4 supera el máximo de 3 en la zona, también para carta nueva.
     await expect(
       addNewCardToDeck({ deckId: deck.id, zone: 'MAIN', quantity: 4, name: 'Carta Prohibida' }),
     ).rejects.toThrow(/excede el máximo de 3 copias/);
@@ -148,14 +147,22 @@ describe('addNewCardToDeck (ítems 12/13: carta nueva a un mazo, atómico)', () 
     expect(await db.getAll('deck_slots')).toEqual([]);
 
     // Total de zona: Extra lleno a 15, una carta nueva más no entra ni se crea.
-    const wide = await createDeck('Extra Lleno', { enforceLimits: true, maxCopiesPerCard: 99 });
-    await addNewCardToDeck({ deckId: wide.id, zone: 'EXTRA', quantity: 15, name: 'Relleno Extra' });
+    const wide = await createDeck('Extra Lleno', { enforceLimits: true });
+    for (let i = 1; i <= 15; i++) {
+      await addNewCardToDeck({
+        deckId: wide.id,
+        zone: 'EXTRA',
+        quantity: 1,
+        name: `Relleno Extra ${i}`,
+        physicalCopies: 0,
+      });
+    }
     await expect(
       addNewCardToDeck({ deckId: wide.id, zone: 'EXTRA', quantity: 1, name: 'Extra Dieciseis' }),
     ).rejects.toThrow(/Extra Deck no puede exceder 15/);
-    expect((await db.getAll('cards')).map((c) => c.name)).toEqual(['Relleno Extra']);
-    expect(await db.getAll('deck_slots')).toHaveLength(1);
-    expect(await db.getAll('physical_copies')).toHaveLength(15);
+    expect(await db.getAll('cards')).toHaveLength(15);
+    expect(await db.getAll('deck_slots')).toHaveLength(15);
+    expect(await db.getAll('physical_copies')).toEqual([]);
   });
 
   it('duplicado por nombre o alias: DuplicateCardError sin crear copias, slot ni media', async () => {

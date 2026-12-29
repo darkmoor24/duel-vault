@@ -4,7 +4,13 @@ import {
   type CardPhysicalSummary,
   type CardWithLocationSummary,
 } from '../core/db';
-import type { AssemblePlan, CardZone, CopyAction, DeckSlotRecord } from '../core/types';
+import {
+  MAX_COPIES_PER_ZONE,
+  type AssemblePlan,
+  type CardZone,
+  type CopyAction,
+  type DeckSlotRecord,
+} from '../core/types';
 import { CardThumb } from './CardThumb';
 import {
   CopyQuantitySelector,
@@ -49,8 +55,6 @@ export function DeckAddCardModal({
   setPickedAction,
   pickedSummary,
   slots,
-  enforceLimits,
-  maxCopiesPerCard,
   onClose,
   onConfirmed,
   onError,
@@ -70,8 +74,6 @@ export function DeckAddCardModal({
   pickedSummary: CardPhysicalSummary | null;
   /** Slots actuales del mazo: para preseleccionar la cantidad ya en zona. */
   slots: DeckSlotRecord[];
-  enforceLimits: boolean;
-  maxCopiesPerCard: number;
   onClose: () => void;
   onConfirmed: () => Promise<void>;
   onError: (msg: string) => void;
@@ -113,8 +115,16 @@ export function DeckAddCardModal({
   const [confirming, setConfirming] = useState(false);
 
   const inBinder = pickedSummary?.inBinder ?? 0;
-  const pullCount = Math.min(pickedQty, inBinder);
-  const selectorMax = enforceLimits ? maxCopiesPerCard : Math.max(3, pickedQty);
+  const presentInDeck =
+    pickedSummary?.inDecks.find((d) => d.deckId === deckId)?.count ?? 0;
+  const otherZonesQty = pickedCard
+    ? slots
+        .filter((slot) => slot.cardId === pickedCard.card.id && slot.zone !== targetZone)
+        .reduce((sum, slot) => sum + slot.quantity, 0)
+    : 0;
+  const missingAfter = Math.max(0, otherZonesQty + pickedQty - presentInDeck);
+  const pullCount = Math.min(missingAfter, inBinder);
+  const selectorMax = Math.max(MAX_COPIES_PER_ZONE, currentQtyInZone);
   const targetZoneLabel =
     targetZone === 'MAIN' ? 'Main Deck' : targetZone === 'EXTRA' ? 'Extra Deck' : 'Side Deck';
 
@@ -225,7 +235,7 @@ export function DeckAddCardModal({
                   if (n !== null) setPickedQty(n);
                 }}
                 max={selectorMax}
-                label={`Copias en ${targetZoneLabel}`}
+                label={`Total en ${targetZoneLabel} (máx. ${MAX_COPIES_PER_ZONE})`}
               />
             </div>
 
@@ -242,8 +252,8 @@ export function DeckAddCardModal({
                 ? 'Cargando ubicación de tus copias...'
                 : pickedAction === 'pull-from-binder'
                   ? `Se traerán ${pullCount} copia(s) desde tu colección a este mazo.` +
-                    (pickedQty > inBinder
-                      ? ` Las ${pickedQty - inBinder} restante(s) quedarán marcadas como faltantes: no se crean copias nuevas.`
+                    (missingAfter > pullCount
+                      ? ` Las ${missingAfter - pullCount} restante(s) quedarán marcadas como faltantes: no se crean copias nuevas.`
                       : '') +
                     ` La cantidad es el total en ${targetZoneLabel}, no se suma a lo que ya haya.`
                   : 'Solo se anota en la lista del mazo: no se mueve ni se crea ninguna copia física.' +

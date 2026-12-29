@@ -886,8 +886,10 @@ button,
 }
 
 .dice-cube-3d {
-  width: 68px;
-  height: 68px;
+  --dice-size: 68px;
+  --dice-half: 34px;
+  width: var(--dice-size);
+  height: var(--dice-size);
   position: relative;
   transform-style: preserve-3d;
   transition: transform 1.45s cubic-bezier(0.22, 1, 0.36, 1);
@@ -906,12 +908,13 @@ button,
   justify-content: center;
 }
 
-.dice-face-1 { transform: rotateY(0deg) translateZ(34px); }
-.dice-face-2 { transform: rotateY(90deg) translateZ(34px); }
-.dice-face-3 { transform: rotateY(180deg) translateZ(34px); }
-.dice-face-4 { transform: rotateY(-90deg) translateZ(34px); }
-.dice-face-5 { transform: rotateX(90deg) translateZ(34px); }
-.dice-face-6 { transform: rotateX(-90deg) translateZ(34px); }
+.dice-cube-small { --dice-size: 56px; --dice-half: 28px; }
+.dice-face-1 { transform: rotateY(0deg) translateZ(var(--dice-half)); }
+.dice-face-2 { transform: rotateY(90deg) translateZ(var(--dice-half)); }
+.dice-face-3 { transform: rotateY(180deg) translateZ(var(--dice-half)); }
+.dice-face-4 { transform: rotateY(-90deg) translateZ(var(--dice-half)); }
+.dice-face-5 { transform: rotateX(90deg) translateZ(var(--dice-half)); }
+.dice-face-6 { transform: rotateX(-90deg) translateZ(var(--dice-half)); }
 
 @keyframes dice-bounce-3d {
   0% {
@@ -1021,6 +1024,12 @@ button,
   .animate-bracket-breath,
   .animate-fissure-critical,
   .critical-lp {
+    animation: none;
+  }
+  .dice-cube-3d {
+    transition: none;
+  }
+  .animate-dice-shadow {
     animation: none;
   }
 }

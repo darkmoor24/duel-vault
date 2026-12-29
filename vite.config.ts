@@ -108,12 +108,29 @@ export default defineConfig({
             urlPattern: /\/ml\/.*\.(onnx|bin|wasm|mjs|json|txt)$/,
             handler: 'CacheFirst',
             options: {
-              // v2: sube la versión cada vez que cambien los assets de
-              // public/ml/ (índice, modelo, set_codes.json). CacheFirst
-              // seguiría sirviendo los viejos si el nombre no cambia.
-              cacheName: 'duel-vault-ml-v2',
+              // v3: incluye card_catalog.json. Sube la versión cada vez
+              // que cambien los assets de public/ml/; CacheFirst seguiría
+              // sirviendo los viejos si el nombre no cambia.
+              cacheName: 'duel-vault-ml-v3',
               expiration: {
                 maxEntries: 16,
+              },
+            },
+          },
+          {
+            // Ilustraciones opcionales del catálogo: solo se cachean las
+            // que la app realmente muestra (resultados vistos, ficha o
+            // cartas en mazos). Nunca se precarga el catálogo completo.
+            urlPattern: /\/images\/cards_small\/.*\.(?:jpg|png)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'duel-vault-card-images-v1',
+              expiration: {
+                maxEntries: 200,
+                maxAgeSeconds: 60 * 60 * 24 * 180,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
               },
             },
           },
