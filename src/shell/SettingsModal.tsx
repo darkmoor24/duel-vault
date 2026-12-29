@@ -25,6 +25,9 @@ interface SettingsModalProps {
   onClose: () => void;
   onDataRestored?: () => void;
   onLicenseChanged?: () => void;
+  updateAvailable?: boolean;
+  onCheckForUpdates?: () => Promise<'available' | 'latest' | 'unsupported' | 'error'>;
+  onApplyUpdate?: () => void;
 }
 
 function errorMessage(err: unknown, fallback: string): string {
@@ -109,6 +112,9 @@ export function SettingsModal({
   onClose,
   onDataRestored,
   onLicenseChanged,
+  updateAvailable = false,
+  onCheckForUpdates,
+  onApplyUpdate,
 }: SettingsModalProps) {
   const [meta, setMeta] = useState<MetaState>({ changesSinceBackup: 0 });
   const [includeMedia, setIncludeMedia] = useState(true);
@@ -116,6 +122,8 @@ export function SettingsModal({
   const [safetyBackup, setSafetyBackup] = useState<PreparedBackup | null>(null);
   const [backupMsg, setBackupMsg] = useState<string>('');
   const [busy, setBusy] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState('');
 
   const [license, setLicense] = useState<LicenseState | null>(null);
   // Licencia guardada que ya no valida contra la clave pública actual
@@ -128,6 +136,26 @@ export function SettingsModal({
   const [uiSizePx, setUiSizePx] = useState<number>(
     () => readUiScalePx() ?? UI_SCALE_DEFAULT_PX,
   );
+
+  const handleCheckForUpdates = async () => {
+    if (!onCheckForUpdates || checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateMsg('');
+    try {
+      const result = await onCheckForUpdates();
+      setUpdateMsg(
+        result === 'available'
+          ? 'Hay una nueva versión lista para instalar.'
+          : result === 'latest'
+            ? 'Ya tienes la versión más reciente.'
+            : result === 'unsupported'
+              ? 'La búsqueda de actualizaciones solo funciona en la app instalada o publicada.'
+              : 'No se pudo buscar. Revisa tu conexión e inténtalo de nuevo.',
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleUiSizeChange = (nextPx: number) => {
     setUiSizePx(applyUiScalePx(nextPx));
@@ -240,6 +268,30 @@ export function SettingsModal({
           </h2>
           <ModalCloseButton label="Cerrar ajustes" onClick={onClose} />
         </div>
+
+        {/* Actualizaciones de la app */}
+        <section className="cyber-card flex flex-col gap-2.5 rounded-xl p-4">
+          <h3 className="text-sm font-bold text-slate-100">Actualizaciones</h3>
+          {updateAvailable ? (
+            <button
+              type="button"
+              onClick={onApplyUpdate}
+              className="min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black active:scale-95 transition"
+            >
+              Nueva versión lista · Actualizar ahora
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={() => void handleCheckForUpdates()}
+              className="min-h-[48px] rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm font-black active:scale-95 transition"
+            >
+              {checkingUpdate ? 'Buscando actualizaciones...' : 'Buscar actualizaciones'}
+            </button>
+          )}
+          {updateMsg && <p className="text-xs text-slate-300">{updateMsg}</p>}
+        </section>
 
         {/* Tamaño de interfaz (presets + deslizador personalizado) */}
         <section className="cyber-card flex flex-col gap-3 rounded-xl p-4">

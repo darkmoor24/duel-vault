@@ -27,6 +27,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
 
   const wakeSentinelRef = useRef<WakeLockSentinel | null>(null);
   const updateSwRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
+  const swRegistrationRef = useRef<ServiceWorkerRegistration | undefined>(undefined);
 
   useEffect(() => {
     const ua = navigator.userAgent || '';
@@ -49,6 +50,9 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
       },
       onOfflineReady() {
         // App ready offline
+      },
+      onRegisteredSW(_swUrl, registration) {
+        swRegistrationRef.current = registration;
       },
     });
     updateSwRef.current = updateSW;
@@ -170,6 +174,22 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
     void updateSwRef.current?.(true);
   }, []);
 
+  const checkForUpdates = useCallback(async (): Promise<
+    'available' | 'latest' | 'unsupported' | 'error'
+  > => {
+    if (updateAvailable) return 'available';
+    const registration = swRegistrationRef.current;
+    if (!registration) return 'unsupported';
+    try {
+      await registration.update();
+      // Dar tiempo a que el nuevo service worker se instale y avise.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      return registration.installing || registration.waiting ? 'available' : 'latest';
+    } catch {
+      return 'error';
+    }
+  }, [updateAvailable]);
+
   return {
     activeTab,
     navigateTab,
@@ -184,6 +204,7 @@ export function usePwaShell(defaultTab: ShellTab = 'duel') {
     toggleWakeLock,
     updateAvailable,
     applySwUpdate,
+    checkForUpdates,
     dbNeedsReload,
     isIosBrowserTab,
   };

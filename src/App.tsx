@@ -161,6 +161,9 @@ export function App() {
         onClose={shell.closeSettings}
         onDataRestored={bumpSync}
         onLicenseChanged={bumpSync}
+        updateAvailable={shell.updateAvailable}
+        onCheckForUpdates={shell.checkForUpdates}
+        onApplyUpdate={shell.applySwUpdate}
       />
     </div>
   );
